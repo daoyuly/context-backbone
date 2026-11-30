@@ -1,0 +1,46 @@
+{
+  "name": "context-backbone",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "ContextBackbone core prototype",
+  "exports": {
+    ".": {
+      "types": "./src/core/index.d.ts",
+      "import": "./src/core/index.js"
+    },
+    "./context": {
+      "types": "./src/context/index.d.ts",
+      "import": "./src/context/index.js"
+    },
+    "./memory": {
+      "types": "./src/memory/index.d.ts",
+      "import": "./src/memory/index.js"
+    },
+    "./snapshot": {
+      "types": "./src/snapshot/index.d.ts",
+      "import": "./src/snapshot/index.js"
+    },
+    "./state": {
+      "types": "./src/state/index.d.ts",
+      "import": "./src/state/index.js"
+    }
+  },
+  "scripts": {
+    "check": "node --check src/core/index.js && node --check src/context/index.js && node --check src/memory/index.js && node --check src/snapshot/index.js && node --check src/state/index.js && npm run typecheck",
+    "typecheck": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext src/core/index.d.ts src/context/index.d.ts src/memory/index.d.ts src/snapshot/index.d.ts src/state/index.d.ts typecheck/*.mts",
+    "test": "node --test",
+    "example": "node examples/api.mjs",
+    "example:context": "node examples/context-api.mjs",
+    "example:memory": "node examples/memory-api.mjs",
+    "example:snapshot": "node examples/snapshot-api.mjs",
+    "example:integration": "node examples/integration-api.mjs",
+    "example:state": "node examples/state-api.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "typescript": "7.0.2"
+  }
+}
