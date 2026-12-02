@@ -10,6 +10,7 @@
 受限内存事件端口的版本和幂等边界见 [03-memory-implementation.md](03-memory-implementation.md)。
 受限固定快照装载器的授权及读取边界见 [03-snapshot-loader.md](03-snapshot-loader.md)；目前它是独立原型。
 内存状态端口的版本与来源边界见 [03-state-implementation.md](03-state-implementation.md)。
+最小编译完成事件投影见 [10-observability-implementation.md](10-observability-implementation.md)。
 
 ## API 示例
 
@@ -22,6 +23,7 @@
 | `npm run example:memory` | 内存事件端口 |
 | `npm run example:snapshot` | 固定快照装载 |
 | `npm run example:state` | 内存状态精确读取及条件保存 |
+| `npm run example:observability` | 最小编译完成事件投影 |
 | `npm run example:integration` | 内存事件、固定快照及编译的受限集成 |
 
 示例使用演示授权和计数能力，不代表生产发送门禁或真实模型计数。

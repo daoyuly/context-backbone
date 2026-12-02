@@ -24,18 +24,23 @@
     "./state": {
       "types": "./src/state/index.d.ts",
       "import": "./src/state/index.js"
+    },
+    "./observability": {
+      "types": "./src/observability/index.d.ts",
+      "import": "./src/observability/index.js"
     }
   },
   "scripts": {
-    "check": "node --check src/core/index.js && node --check src/context/index.js && node --check src/memory/index.js && node --check src/snapshot/index.js && node --check src/state/index.js && npm run typecheck",
-    "typecheck": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext src/core/index.d.ts src/context/index.d.ts src/memory/index.d.ts src/snapshot/index.d.ts src/state/index.d.ts typecheck/*.mts",
+    "check": "node --check src/core/index.js && node --check src/context/index.js && node --check src/memory/index.js && node --check src/snapshot/index.js && node --check src/state/index.js && node --check src/observability/index.js && npm run typecheck",
+    "typecheck": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext src/core/index.d.ts src/context/index.d.ts src/memory/index.d.ts src/snapshot/index.d.ts src/state/index.d.ts src/observability/index.d.ts typecheck/*.mts",
     "test": "node --test",
     "example": "node examples/api.mjs",
     "example:context": "node examples/context-api.mjs",
     "example:memory": "node examples/memory-api.mjs",
     "example:snapshot": "node examples/snapshot-api.mjs",
     "example:integration": "node examples/integration-api.mjs",
-    "example:state": "node examples/state-api.mjs"
+    "example:state": "node examples/state-api.mjs",
+    "example:observability": "node examples/observability-api.mjs"
   },
   "engines": {
     "node": ">=20"

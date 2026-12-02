@@ -17,6 +17,9 @@ const countRequest = async () => ({ tokens: 10, accuracy: "estimated", allocatio
 function engine(items = [systemItem]) {
   return createEngine({ scope, snapshot, requiredItemIds: [], safetyMarginTokens: 100, countRequest, verifyCountCapability, verifyModelTarget, verifyAccess: async () => true, verifySnapshotBinding: async () => true, authorizeItem: createAllowListAuthorizer(items) });
 }
+function engineWithItems(items, authorizeItem = createAllowListAuthorizer(items)) {
+  return createEngine({ items, scope, snapshot, requiredItemIds: [], safetyMarginTokens: 100, countRequest, verifyCountCapability, verifyModelTarget, verifyAccess: async () => true, verifySnapshotBinding: async () => true, authorizeItem });
+}
 
 test("compiles a sealed read-only result", async () => {
   const outcome = await engine().compile(request, { access, snapshotBinding: binding });
@@ -106,6 +109,54 @@ test("rejects expired instructions", async () => {
   const outcome = await engine([expired]).compile({ ...request, systemInstructions: [expired] }, { access, snapshotBinding: binding });
   assert.equal(outcome.ok, false);
   assert.equal(outcome.error.code, "LifecycleViolation");
+});
+
+test("rejects message role and authority combinations that elevate instructions", async () => {
+  const invalid = [
+    { role: "user", authority: "system" },
+    { role: "user", authority: "developer" },
+    { role: "assistant", authority: "user" },
+    { role: "assistant", authority: "system" },
+    { role: "assistant", authority: "developer" },
+  ];
+  for (const [index, fields] of invalid.entries()) {
+    const item = { id: `bad-message-${index}`, kind: "message", content: "historical text", trust: "untrusted", lifecycle: { scope: "session" }, source: { type: "test", ref: `bad-${index}` }, ...fields };
+    assert.throws(() => engineWithItems([item]), error => error.code === "AuthorizationDenied" || error.code === "ProtocolViolation", `${fields.role}/${fields.authority}`);
+  }
+});
+
+test("allows user data and assistant history without instruction authority", async () => {
+  const items = [
+    { id: "user-message", kind: "message", role: "user", authority: "data", content: "quoted user material", trust: "untrusted", lifecycle: { scope: "session" }, source: { type: "test", ref: "user-message" } },
+    { id: "assistant-message", kind: "message", role: "assistant", authority: "data", content: "historical assistant response", trust: "untrusted", lifecycle: { scope: "session" }, source: { type: "test", ref: "assistant-message" } },
+  ];
+  const outcome = await engineWithItems(items).compile({ ...request, systemInstructions: [] }, { access, snapshotBinding: binding });
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(outcome.result.messages.map(message => message.role), ["user", "assistant", "user"]);
+});
+
+test("rejects a message authorization decision with a mismatched authority", async () => {
+  const item = { id: "user-data", kind: "message", role: "user", authority: "data", content: "quoted material", trust: "untrusted", lifecycle: { scope: "session" }, source: { type: "test", ref: "user-data" } };
+  const instance = engineWithItems([item], async () => ({ allowed: true, sourceVerified: true, trust: "untrusted", permittedAuthority: "user" }));
+  const outcome = await instance.compile({ ...request, systemInstructions: [] }, { access, snapshotBinding: binding });
+  assert.equal(outcome.ok, false);
+  assert.equal(outcome.error.reasonCode, "MessageAuthorityUnverified");
+});
+
+test("requires expiresAt to be a timestamp string", async () => {
+  const item = { ...systemItem, lifecycle: { scope: "session", expiresAt: Date.now() + 60_000 } };
+  assert.throws(() => engineWithItems([item]), { code: "LifecycleViolation", reasonCode: "InvalidItemExpiry" });
+});
+
+test("requires expiresAt to use a valid UTC RFC 3339 timestamp", async () => {
+  for (const expiresAt of ["2026-12-01 12:00:00Z", "Dec 1 2026 12:00:00 GMT", "2026-12-01T12:00:00+00:00", "2026-02-30T12:00:00Z", "2026-12-01T25:00:00Z"]) {
+    const item = { ...systemItem, lifecycle: { scope: "session", expiresAt } };
+    assert.throws(() => engineWithItems([item]), { code: "LifecycleViolation", reasonCode: "InvalidItemExpiry" }, expiresAt);
+  }
+  const valid = { ...systemItem, lifecycle: { scope: "session", expiresAt: "2028-02-29T12:00:00.123Z" } };
+  assert.doesNotThrow(() => engineWithItems([valid]));
+  const lowerCaseUtc = { ...systemItem, lifecycle: { scope: "session", expiresAt: "2028-02-29t12:00:00z" } };
+  assert.doesNotThrow(() => engineWithItems([lowerCaseUtc]));
 });
 
 test("rejects missing independent required items", async () => {

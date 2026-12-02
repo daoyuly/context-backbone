@@ -100,6 +100,19 @@ function ensureText(value, reasonCode) {
   return value;
 }
 
+function isUtcRfc3339(value) {
+  if (typeof value !== "string") return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?[Zz]$/.exec(value);
+  if (!match) return false;
+  const [, yearText, monthText, dayText, hourText, minuteText, secondText] = match;
+  const year = Number(yearText), month = Number(monthText), day = Number(dayText);
+  const hour = Number(hourText), minute = Number(minuteText), second = Number(secondText);
+  if (month < 1 || month > 12 || hour > 23 || minute > 59 || second > 59) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return day >= 1 && day <= days[month - 1] && Number.isFinite(Date.parse(value));
+}
+
 function checkAbort(signal, deadlineAt, clock) {
   if (signal?.aborted) throw new CompileFailure("Cancelled", "CallerCancelled", "compile");
   if (deadlineAt && new Date(deadlineAt).getTime() <= new Date(nowIso(clock)).getTime()) {
@@ -234,7 +247,7 @@ function normalizeItem(item, index) {
   if (!isObject(item.lifecycle) || !isNonEmptyString(item.lifecycle.scope)) {
     throw new CompileFailure("LifecycleViolation", "LifecycleRequired", "lifecycle");
   }
-  if (item.lifecycle.expiresAt !== undefined && Number.isNaN(new Date(item.lifecycle.expiresAt).getTime())) {
+  if (item.lifecycle.expiresAt !== undefined && !isUtcRfc3339(item.lifecycle.expiresAt)) {
     throw new CompileFailure("LifecycleViolation", "InvalidItemExpiry", "lifecycle");
   }
   const role = item.role ?? (item.kind === "instruction" ? (item.authority === "system" ? "system" : "developer") : "user");
@@ -249,6 +262,9 @@ function normalizeItem(item, index) {
   }
   if (item.kind === "message" && (role === "system" || role === "developer" || role === "tool")) {
     throw new CompileFailure("ProtocolViolation", "UnsupportedMessageRole", "render");
+  }
+  if (item.kind === "message" && !((role === "user" && ["user", "data"].includes(item.authority)) || (role === "assistant" && item.authority === "data"))) {
+    throw new CompileFailure("AuthorizationDenied", "MessageAuthorityMismatch", "authorize");
   }
   if (item.kind !== "instruction" && item.kind !== "message") return { ...clone(item), id, role };
   const text = typeof item.content === "string" ? item.content : item.content?.text;
@@ -409,8 +425,8 @@ export function createEngine(config = {}) {
           if (decision.sourceVerified !== true || decision.trust !== item.trust) {
             throw new CompileFailure("AuthorizationDenied", "ItemSourceUnverified", "authorize");
           }
-          if (item.kind === "instruction" && decision.permittedAuthority !== item.authority) {
-            throw new CompileFailure("AuthorizationDenied", "InstructionAuthorityUnverified", "authorize");
+          if ((item.kind === "instruction" || item.kind === "message") && decision.permittedAuthority !== item.authority) {
+            throw new CompileFailure("AuthorizationDenied", item.kind === "instruction" ? "InstructionAuthorityUnverified" : "MessageAuthorityUnverified", "authorize");
           }
           if (item.kind !== "instruction" && item.kind !== "message") {
             provenance.push({ id: `${runId}:${item.id}`, runId, itemId: item.id, source: item.source ?? { type: "memory", ref: item.id }, decision: "excluded", stage: "select", reasonCode: "UnsupportedItemKind", inputItemIds: [], parentRecordIds: [], outputMessageIds: [] });
