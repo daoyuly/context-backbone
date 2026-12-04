@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import { createEngine } from "../core/index.js";
+import { createContextPlanBinding, validateContextPlan } from "../planner/index.js";
 
 function copy(value) {
   return structuredClone(value);
@@ -29,6 +31,33 @@ function cloneJson(value, seen = new Set()) {
   if (Array.isArray(value) && Object.keys(value).length !== value.length) throw new TypeError("configuration arrays must be dense");
   seen.delete(value);
   return result;
+}
+
+function jsonStringByteLength(value, limit) {
+  let bytes = 2;
+  for (const character of value) {
+    const codePoint = character.codePointAt(0);
+    if (character === '"' || character === "\\") bytes += 2;
+    else if (codePoint <= 0x1f) bytes += [8, 9, 10, 12, 13].includes(codePoint) ? 2 : 6;
+    else if (codePoint >= 0xd800 && codePoint <= 0xdfff) bytes += 6;
+    else if (codePoint <= 0x7f) bytes += 1;
+    else if (codePoint <= 0x7ff) bytes += 2;
+    else if (codePoint <= 0xffff) bytes += 3;
+    else bytes += 4;
+    if (bytes > limit) return bytes;
+  }
+  return bytes;
+}
+
+function candidateCatalogByteLength(items, limit) {
+  let bytes = 2; // JSON array brackets
+  for (let index = 0; index < items.length; index += 1) {
+    const item = items[index];
+    const content = typeof item.content === "string" ? item.content : item.content.text;
+    bytes += (index ? 1 : 0) + 6 + jsonStringByteLength(item.id, limit - bytes) + 8 + jsonStringByteLength(item.kind, limit - bytes) + (item.role ? 8 + jsonStringByteLength(item.role, limit - bytes) : 0) + 11 + jsonStringByteLength(content, limit - bytes) + 1;
+    if (bytes > limit) return bytes;
+  }
+  return bytes;
 }
 
 function withLimit(action, signal, deadlineAt, timeoutMs, timeoutCode = "SnapshotResolutionTimeout") {
@@ -80,6 +109,23 @@ export function createContext(config) {
     if (typeof originalSnapshot[key] !== "string" || !originalSnapshot[key]) throw new TypeError(`${key} is required`);
   }
   const { authorizeWrite, verifyInitialSnapshot, resolveSnapshotBinding, verifyAccess, verifySnapshotBinding, verifyModelTarget, verifyCountCapability, authorizeItem, countRequest, clock, tenancyMode, safetyMarginTokens } = config;
+  const planner = config.planner;
+  const plannerMode = config.plannerMode ?? "propose";
+  if (planner !== undefined && typeof planner !== "function") throw new TypeError("planner must be a function");
+  if (!["propose", "required"].includes(plannerMode)) throw new TypeError("plannerMode must be propose or required");
+  if (plannerMode === "required" && !planner) throw new TypeError("required plannerMode requires a planner");
+  const programRevision = config.programRevision ?? "context-program/v1";
+  const plannerProfileRevision = config.plannerProfileRevision ?? "host-planner/v1";
+  const promptTemplateRevision = config.promptTemplateRevision ?? "host-prompt/v1";
+  const plannerLimits = config.plannerLimits === undefined ? undefined : freeze(cloneJson(config.plannerLimits));
+  const resolveRequiredItemIds = config.resolveRequiredItemIds;
+  if (resolveRequiredItemIds !== undefined && typeof resolveRequiredItemIds !== "function") throw new TypeError("resolveRequiredItemIds must be a function");
+  if (plannerLimits !== undefined && (!plannerLimits || typeof plannerLimits !== "object" || Array.isArray(plannerLimits)
+    || Object.keys(plannerLimits).some((key) => !["maxCandidates", "maxCatalogBytes", "maxActions", "maxIdsPerAction", "maxSerializedBytes"].includes(key))
+    || Object.values(plannerLimits).some((value) => !Number.isSafeInteger(value) || value <= 0))) throw new TypeError("plannerLimits must contain only positive supported integer limits");
+  for (const [name, value] of Object.entries({ programRevision, plannerProfileRevision, promptTemplateRevision })) {
+    if (typeof value !== "string" || !value) throw new TypeError(`${name} must be a non-empty string`);
+  }
   const snapshotTimeoutMs = config.snapshotTimeoutMs ?? 30000;
   if (!Number.isSafeInteger(snapshotTimeoutMs) || snapshotTimeoutMs <= 0 || snapshotTimeoutMs > 2147483647) throw new TypeError("snapshotTimeoutMs must be an integer from 1 to 2147483647");
   let initialization;
@@ -127,17 +173,93 @@ export function createContext(config) {
       const { goal, query, signal, deadlineAt } = input;
       const capturedItems = copy(materials);
       const capturedSnapshot = freeze({ eventRevision: revision, stateRevision, policyRevision });
-      let binding;
       await withLimit(initialize, signal, deadlineAt, snapshotTimeoutMs);
-      try { binding = await withLimit(() => resolveSnapshotBinding({ scope, snapshot: capturedSnapshot, access, signal }), signal, deadlineAt, snapshotTimeoutMs); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("SnapshotResolutionFailed"); }
+      let snapshotBinding;
+      try {
+        const resolvedBinding = await withLimit(() => resolveSnapshotBinding({ scope, snapshot: capturedSnapshot, access, signal }), signal, deadlineAt, snapshotTimeoutMs);
+        snapshotBinding = planner ? freeze(cloneJson(resolvedBinding)) : resolvedBinding;
+      } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("SnapshotResolutionFailed"); }
+      let plannedItems = capturedItems;
+      let plannerReport;
+      let requiredItemIds = [];
+      if (resolveRequiredItemIds) {
+        try {
+          const resolvedRequiredIds = await withLimit(() => resolveRequiredItemIds({ scope, snapshot: capturedSnapshot, access, candidateIds: capturedItems.map((item) => item.id), signal }), signal, deadlineAt, snapshotTimeoutMs, "RequiredItemsResolutionTimeout");
+          if (!Array.isArray(resolvedRequiredIds) || resolvedRequiredIds.length > 256) throw new ContextError("InvalidRequiredItemIds");
+          requiredItemIds = cloneJson(resolvedRequiredIds);
+        } catch (error) {
+          if (error instanceof ContextError) throw error;
+          throw new ContextError("RequiredItemsResolutionFailed");
+        }
+        if (!Array.isArray(requiredItemIds) || requiredItemIds.length > 256 || requiredItemIds.some((id) => typeof id !== "string" || !id) || new Set(requiredItemIds).size !== requiredItemIds.length) throw new ContextError("InvalidRequiredItemIds");
+        if (requiredItemIds.some((id) => !capturedItems.some((item) => item.id === id))) throw new ContextError("RequiredCandidateMissing");
+      }
+      if (planner) {
+        let accessApproved;
+        try { accessApproved = await withLimit(() => verifyAccess(access, { scope, signal }), signal, deadlineAt, snapshotTimeoutMs, "AccessVerificationTimeout"); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("AccessVerificationFailed"); }
+        if (accessApproved !== true) throw new ContextError("AccessDenied");
+        let modelApproved;
+        try { modelApproved = await withLimit(() => verifyModelTarget(model, { scope, access, signal }), signal, deadlineAt, snapshotTimeoutMs, "ModelVerificationTimeout"); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("ModelVerificationFailed"); }
+        if (modelApproved !== true) throw new ContextError("ModelTargetUnverified");
+        if (!snapshotBinding || !isDeepStrictEqual(snapshotBinding.scope, scope) || !isDeepStrictEqual(snapshotBinding.snapshot, capturedSnapshot)) throw new ContextError("SnapshotBindingUnverified");
+        let snapshotApproved;
+        try { snapshotApproved = await withLimit(() => verifySnapshotBinding(snapshotBinding, { scope, snapshot: capturedSnapshot, signal }), signal, deadlineAt, snapshotTimeoutMs, "SnapshotVerificationTimeout"); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("SnapshotVerificationFailed"); }
+        if (snapshotApproved !== true) throw new ContextError("SnapshotBindingUnverified");
+        const maxCandidates = Math.min(plannerLimits?.maxCandidates ?? 512, 512);
+        const maxCatalogBytes = Math.min(plannerLimits?.maxCatalogBytes ?? 65536, 65536);
+        if (!Number.isSafeInteger(maxCandidates) || maxCandidates <= 0 || !Number.isSafeInteger(maxCatalogBytes) || maxCatalogBytes <= 0 || capturedItems.length > maxCandidates) throw new ContextError("PlanLimitExceeded");
+        if (candidateCatalogByteLength(capturedItems, maxCatalogBytes) > maxCatalogBytes) throw new ContextError("PlanLimitExceeded");
+        const planningRunId = randomUUID();
+        const planningCandidates = capturedItems.map((item) => freeze(copy(item)));
+        const catalog = planningCandidates.map(({ id, kind, role, content }) => ({ id, kind, ...(role ? { role } : {}), content: typeof content === "string" ? content : content.text }));
+        for (const item of planningCandidates) {
+          let decision;
+          try {
+            decision = await withLimit(() => authorizeItem(item, { operation: "finalize", runId: planningRunId, scope, access, signal }), signal, deadlineAt, snapshotTimeoutMs, "CandidateAuthorizationTimeout");
+          } catch (error) {
+            if (error instanceof ContextError) throw error;
+            throw new ContextError("CandidateAuthorizationFailed");
+          }
+          if (!decision || decision.allowed !== true || decision.sourceVerified !== true || decision.trust !== item.trust || decision.permittedAuthority !== item.authority) throw new ContextError("CandidateAuthorizationFailed");
+        }
+        const binding = createContextPlanBinding({
+          buildInput: { scope, access: { principalRef: access.principalRef, authorizationRevision: access.authorizationRevision, grantRefs: access.grantRefs }, goal, ...(query === undefined ? {} : { query }), snapshot: capturedSnapshot },
+          programRevision,
+          capabilityCatalog: catalog,
+          policyRevision,
+          plannerProfileRevision,
+          promptTemplateRevision,
+        });
+        let proposal;
+        try {
+          proposal = await withLimit(() => planner(freeze({ goal, ...(query === undefined ? {} : { query }), candidates: freeze(copy(catalog)), binding }), { signal, deadlineAt }), signal, deadlineAt, snapshotTimeoutMs, "PlannerTimeout");
+        } catch (error) {
+          if (error instanceof ContextError && ["Cancelled", "DeadlineExceeded"].includes(error.code)) throw error;
+          if (plannerMode === "required") throw new ContextError(error instanceof ContextError ? error.code : "PlannerUnavailable");
+          plannerReport = Object.freeze({ status: "fallback", reasonCode: error instanceof ContextError ? error.code : "PlannerUnavailable", schemaVersion: binding.planSchemaVersion, binding });
+        }
+        if (!plannerReport) {
+          let plan;
+          try {
+            plan = validateContextPlan(proposal, { binding, candidateIds: capturedItems.map((item) => item.id), requiredIds: requiredItemIds, limits: plannerLimits });
+          } catch (error) {
+            throw new ContextError(error?.reasonCode ?? "PlanRejected");
+          }
+          const byId = new Map(capturedItems.map((item) => [item.id, item]));
+          plannedItems = plan.selectedIds.map((id) => byId.get(id));
+          plannerReport = Object.freeze({ status: "planned", schemaVersion: plan.schemaVersion, planDigest: plan.digest, binding });
+        }
+      }
       const engine = createEngine({
-        scope, snapshot: capturedSnapshot, items: capturedItems,
-        requiredItemIds: [], safetyMarginTokens,
+        scope, snapshot: capturedSnapshot, items: plannedItems,
+        requiredItemIds, safetyMarginTokens,
         verifyAccess, verifySnapshotBinding, verifyCountCapability,
         verifyModelTarget, authorizeItem,
         countRequest, clock, tenancyMode,
       });
-      return engine.compile({ scope, snapshot: capturedSnapshot, goal, ...(query === undefined ? {} : { query }), model, systemInstructions: [], tools: [] }, { access, snapshotBinding: binding, signal, deadlineAt });
+      const outcome = await engine.compile({ scope, snapshot: capturedSnapshot, goal, ...(query === undefined ? {} : { query }), model, systemInstructions: [], tools: [] }, { access, snapshotBinding, signal, deadlineAt });
+      if (plannerReport && outcome.ok) return { ok: true, result: Object.freeze({ ...outcome.result, planner: plannerReport }) };
+      return outcome;
     },
   });
 }

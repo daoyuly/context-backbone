@@ -1,6 +1,6 @@
 # 16 Build 编排与公开扩展契约
 
-本文细化 [04 编译管线](04-pipeline.md)和 [05 插件与钩子](05-plugins-hooks.md)，并与 [15 顶层 Context API](15-context-api.md)配套。四阶段名称、API、首版范围和兼容策略均为**设计提案**，尚未实现或运行验证；底层公共模型、授权及发送约束仍以 02、04、05、09、11 为准。本文的 Context 是面向宿主的作用域工作空间，与 04 每次运行的内部 Manager 不是同一对象。可选的小模型计划 Capability 与编译时校验约束见 [18 Context Planner](18-context-planner.md)。
+本文细化 [04 编译管线](04-pipeline.md)和 [05 插件与钩子](05-plugins-hooks.md)，并与 [15 顶层 Context API](15-context-api.md)配套。四阶段名称、API、首版范围和兼容策略均为**设计提案**，尚未实现或运行验证；底层公共模型、授权及发送约束仍以 02、04、05、09、11 为准。本文的 Context 是面向宿主的作用域工作空间，与 04 每次运行的内部 Manager 不是同一对象。可选的小模型计划 Capability 与编译时校验约束见 [18 Context Planner](18-context-planner.md)；语义投影 Reader 作为 Resolve 的候选来源，不改变 Compose/Fit/Finalize 的决策责任，详见 [19](19-semantic-projection-store.md)。
 
 ## 目标和边界
 

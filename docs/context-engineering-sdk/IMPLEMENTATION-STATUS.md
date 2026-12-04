@@ -1,6 +1,6 @@
 # SDK 实施状态
 
-更新时间：2026-12-01（Asia/Shanghai）。本台账于 11-16 初始化，SDK 的首个原型切片正在实施。规则见 [IMPLEMENTATION-LOOP.md](IMPLEMENTATION-LOOP.md)，设计复查与既有 Q 编号见 [PROGRESS.md](PROGRESS.md)。
+更新时间：2026-12-03（Asia/Shanghai）。本台账于 11-16 初始化，SDK 的首个原型切片正在实施。规则见 [IMPLEMENTATION-LOOP.md](IMPLEMENTATION-LOOP.md)，设计复查与既有 Q 编号见 [PROGRESS.md](PROGRESS.md)。
 
 ## 2026-11-18 状态补充
 
@@ -29,7 +29,8 @@ GLM `glm-5.3` 的一次全历史基线完成四轮，返回输入 3,007、输出
 | 编译内核与管线 | 进行中 | 进行中 | 未开始 | 未开始 | 未开始 | `createEngine().compile()`；只读内存原型，强制检查尚不完整 |
 | 插件与钩子 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 待建立 |
 | Skill 与长期记忆 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 15、17 为待评审提案，优先级待产品验证 |
-| Context Planner / ContextPlan IR | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 18 为待评审设计；没有 Planner Runtime、计划校验器或模型评估证据 |
+| Context Planner / ContextPlan IR | 进行中 | 进行中 | 未开始 | 未开始 | 未开始 | 新增 `src/planner` 受限 `context-plan/v1` IR/绑定/validator，并接入 Context 的选择排序、失败回退报告和 API 示例；无真实 Provider、生产发送门禁或模型评估 |
+| 语义投影 / 向量召回适配器 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 19 为待评审设计；没有 SemanticProjectionStore、LanceDB 适配器、TopicState 召回或性能/隔离证据 |
 | 预算、渲染与协议 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 待建立 |
 | 生命周期与处理 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 待建立 |
 | 恢复与缓存 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 待建立 |
@@ -72,3 +73,4 @@ GLM `glm-5.3` 的一次全历史基线完成四轮，返回输入 3,007、输出
 | 8 | 固定全模块 TypeScript 契约检查 | 固定 TypeScript 7.0.2 开发依赖与锁文件；`npm run check` 纳入所有模块声明、跨模块正反类型夹具和 package exports 类型导入；严格检查、80 项测试、六个 API 示例通过 | 静态检查不替代运行时授权或 provider 发送验证；目标可信入口绑定的自动审查阻塞仍存在 |
 | 9 | 消息权限与生命周期时间校验 | message 权限按 `user→user/data`、`assistant→data` 限定，授权决策须匹配 authority；expiresAt 校验 UTC RFC 3339 形态、日期范围及宽松格式拒绝；core/Context 独立复查通过 | 当前实现不支持 RFC 3339 闰秒；goal 仍无可信入口绑定，生产发送门禁未实现 |
 | 10 | 编译完成事件白名单投影 | 新增 `compile.completed` 结构投影、不可变输出、最小隐私字段测试、包导出和真实编译示例；全量测试 88 项、语法/类型检查与观测示例通过；独立复查确认未发现数据泄漏，要求明确说明结构投影不证明结果来源 | 不实现 observer handler、队列、投递状态或审计；runRef 假名化由宿主负责；目标可信入口绑定仍为自动审查阻塞 |
+| 11 | 受约束 Context Planner 原型 | 增加 `context-plan/v1`、Runtime 绑定摘要、只选本轮候选的 `select`/`rank` validator、宿主必需项策略与 core 复核、Context Capability 与 planned/fallback 报告、调用前授权/快照预检、候选数/字节限制、类型、测试及示例；`npm test`（97 项）、`npm run check`、Planner/Context 示例通过；独立复核完成 | 只在 Planner 调用故障时 propose 回退；非法计划、超限、授权/快照失败、取消/deadline 失败关闭；resolver 和 validator 快速拒绝超限数据/非法结构；无模型 Provider、工具/检索/Skill 计划与生产发送门禁；goal 可信入口绑定仍阻塞 |

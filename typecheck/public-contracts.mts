@@ -1,6 +1,8 @@
 import { COMPILE_ERROR_CODES, createMemoryContext } from "../src/core/index.js";
 import type { CompileOptions, CompileOutcome, CompileRequest, ContextItem, MemoryContext } from "../src/core/index.js";
 import type { Context } from "../src/context/index.js";
+import type { ContextPlanProposal } from "../src/context/index.js";
+import { validateContextPlan } from "context-backbone/planner";
 import type { EventAppendInput, EventReader, EventStore } from "../src/memory/index.js";
 import type { SnapshotLoadOptions } from "../src/snapshot/index.js";
 import type { CompileRequest as ExportedCompileRequest } from "context-backbone";
@@ -24,6 +26,8 @@ const observationProjection = projectCompileCompleted(sealedOutcome, { runRef: "
 const memoryContext: MemoryContext = createMemoryContext([item]);
 const compileCall: [CompileRequest, CompileOptions] = [request, options];
 const contextBuild = context.build({ goal: "compile this task", tools: [] });
+const proposal: ContextPlanProposal = { decisions: [{ kind: "select", target: "candidate", ids: [] }] };
+const validated = validateContextPlan;
 const contextAdd = context.add({ role: "user", content: "hello" }, { expectedRevision: "rev-1" });
 const append = eventStore.append(appendInput);
 const read = eventReader.read({ scope: request.scope, until: request.snapshot.eventRevision });
@@ -33,4 +37,4 @@ const errorCodes: readonly string[] = COMPILE_ERROR_CODES;
 context.build({ goal: "x", tools: [{ name: "shell" }] });
 // @ts-expect-error Writes require an expected revision string when supplied.
 context.add({ role: "user", content: "x" }, { expectedRevision: 1 });
-void [compileCall, contextBuild, contextAdd, append, read, snapshotLoad, errorCodes, memoryContext, exportedRequest, exportedState, exportedSnapshotOptions, observationProjection];
+void [compileCall, contextBuild, contextAdd, append, read, snapshotLoad, errorCodes, memoryContext, exportedRequest, exportedState, exportedSnapshotOptions, observationProjection, proposal, validated];
