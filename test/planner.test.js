@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createContextPlanBinding, validateContextPlan } from "../src/planner/index.js";
 import { createContext } from "../src/context/index.js";
+import { isSealedCompileResult } from "../src/internal/sealed-result.js";
 
 const binding = createContextPlanBinding({ buildInput: { goal: "g" }, programRevision: "p1", capabilityCatalog: [{ id: "a" }, { id: "b" }], policyRevision: "policy-1", plannerProfileRevision: "profile-1", promptTemplateRevision: "prompt-1" });
 
@@ -59,6 +60,7 @@ test("Context build uses only planner selected candidates and reports the bound 
   assert.equal(outcome.result.planner.status, "planned");
   assert.equal(outcome.result.planner.binding.plannerProfileRevision, "fixture-v1");
   assert.equal(outcome.result.planner.planDigest.length, 64);
+  assert.equal(isSealedCompileResult(outcome.result), true);
 });
 
 test("keeps host required items through planning and core validation", async () => {

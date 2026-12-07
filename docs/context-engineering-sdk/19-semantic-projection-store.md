@@ -2,6 +2,12 @@
 
 本文设计一个可选的语义检索层，用于上下文候选召回、话题发现和记忆唤醒。它与 [17 长期记忆插件](17-long-term-memory.md) 和 [18 Context Planner](18-context-planner.md) 配套，并遵守 [03 基础设施端口](03-ports.md)、[04 编译管线](04-pipeline.md)、[06 预算与渲染](06-budget-rendering.md)、[08 恢复与缓存](08-recovery-cache.md)及 [09 安全与隐私](09-security-privacy.md) 的契约。本文为**待评审、待原型验证的设计**；LanceDB 仅作为候选适配器示例，未在本仓库接入。
 
+## 当前本地 Reader 原型
+
+仓库已有 `src/semantic` 的只读内存 lexical Reader：它使用固定文本 token overlap 与稳定顺序，按完整 tenant/session/branch/task scope 过滤，支持授权回调、严格 UTC RFC 3339 时间、expiry/tombstone、固定 index revision、limit/字节上限、取消和 deadline；默认总搜索预算为 30 秒，Verifier 单次调用也有超时。它返回派生 projection 候选（包括 `searchText`），该字段仅为检索输入，不得直接渲染进 View；实际 Build 集成必须通过权威来源按 `recordRef`/`recordRevision` hydrate 正文并再次授权。逐候选授权目前为串行 O(N)，不代表生产后端策略；需要通过后端过滤或批量授权及性能证据解决。当前模块不写投影、不生成 embedding、不连接 LanceDB，也不证明召回质量或性能。
+
+内存 Reader 的快照包含进程内唯一 `readerInstanceId`，只能在创建该快照的实例中重用，即使两个实例配置了相同的 `readerId` 和 `indexRevision` 也不互通；默认 `readerId` 也逐实例生成。该原型不提供权威 source watermark，传入水位会被拒绝。
+
 ## 目标与核心判断
 
 裁切、投影、摘要、话题锁定和记忆唤醒都可从语义索引获得候选或信号，但它们并非同一种计算：召回回答“哪些记录可能相关”，话题策略回答“当前是否继续同一话题”，压缩/预算回答“什么内容以何种表示进入请求”，权限策略回答“当前主体能否读取”。不能让一次向量搜索替代这些决策。

@@ -17,6 +17,14 @@
       "types": "./src/planner/index.d.ts",
       "import": "./src/planner/index.js"
     },
+    "./semantic": {
+      "types": "./src/semantic/index.d.ts",
+      "import": "./src/semantic/index.js"
+    },
+    "./dispatch": {
+      "types": "./src/dispatch/index.d.ts",
+      "import": "./src/dispatch/index.js"
+    },
     "./memory": {
       "types": "./src/memory/index.d.ts",
       "import": "./src/memory/index.js"
@@ -35,12 +43,14 @@
     }
   },
   "scripts": {
-    "check": "node --check src/core/index.js && node --check src/context/index.js && node --check src/planner/index.js && node --check src/memory/index.js && node --check src/snapshot/index.js && node --check src/state/index.js && node --check src/observability/index.js && npm run typecheck",
-    "typecheck": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext src/core/index.d.ts src/context/index.d.ts src/planner/index.d.ts src/memory/index.d.ts src/snapshot/index.d.ts src/state/index.d.ts src/observability/index.d.ts typecheck/*.mts",
+    "check": "node --check src/core/index.js && node --check src/context/index.js && node --check src/planner/index.js && node --check src/dispatch/index.js && node --check src/semantic/index.js && node --check src/memory/index.js && node --check src/snapshot/index.js && node --check src/state/index.js && node --check src/observability/index.js && npm run typecheck",
+    "typecheck": "tsc --noEmit --strict --target es2022 --module nodenext --moduleResolution nodenext src/core/index.d.ts src/context/index.d.ts src/planner/index.d.ts src/dispatch/index.d.ts src/semantic/index.d.ts src/memory/index.d.ts src/snapshot/index.d.ts src/state/index.d.ts src/observability/index.d.ts typecheck/*.mts",
     "test": "node --test",
     "example": "node examples/api.mjs",
     "example:context": "node examples/context-api.mjs",
     "example:planner": "node examples/planner-api.mjs",
+    "example:semantic": "node examples/semantic-api.mjs",
+    "example:dispatch": "node examples/dispatch-api.mjs",
     "example:memory": "node examples/memory-api.mjs",
     "example:snapshot": "node examples/snapshot-api.mjs",
     "example:integration": "node examples/integration-api.mjs",

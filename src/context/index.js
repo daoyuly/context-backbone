@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import { createEngine } from "../core/index.js";
+import { withSealedCompileMetadata } from "../internal/sealed-result.js";
 import { createContextPlanBinding, validateContextPlan } from "../planner/index.js";
 
 function copy(value) {
@@ -258,7 +259,7 @@ export function createContext(config) {
         countRequest, clock, tenancyMode,
       });
       const outcome = await engine.compile({ scope, snapshot: capturedSnapshot, goal, ...(query === undefined ? {} : { query }), model, systemInstructions: [], tools: [] }, { access, snapshotBinding, signal, deadlineAt });
-      if (plannerReport && outcome.ok) return { ok: true, result: Object.freeze({ ...outcome.result, planner: plannerReport }) };
+      if (plannerReport && outcome.ok) return Object.freeze({ ok: true, result: withSealedCompileMetadata(outcome.result, { planner: plannerReport }) });
       return outcome;
     },
   });

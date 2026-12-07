@@ -1,6 +1,6 @@
 # SDK 实施状态
 
-更新时间：2026-12-03（Asia/Shanghai）。本台账于 11-16 初始化，SDK 的首个原型切片正在实施。规则见 [IMPLEMENTATION-LOOP.md](IMPLEMENTATION-LOOP.md)，设计复查与既有 Q 编号见 [PROGRESS.md](PROGRESS.md)。
+更新时间：2026-12-07（Asia/Shanghai）。本台账于 11-16 初始化；当前是本地原型与契约逐层补齐阶段，SDK 尚未达到生产交付门槛。缺口收敛矩阵见 [GAP-CLOSURE.md](GAP-CLOSURE.md)，规则见 [IMPLEMENTATION-LOOP.md](IMPLEMENTATION-LOOP.md)，设计复查与既有 Q 编号见 [PROGRESS.md](PROGRESS.md)。
 
 ## 2026-11-18 状态补充
 
@@ -12,10 +12,10 @@ GLM `glm-5.3` 的一次全历史基线完成四轮，返回输入 3,007、输出
 
 ## 当前恢复点
 
-- 当前层：L0 工程与契约进行中；L1 受限只读编译和内存 Context 正在迭代，尚未满足整体门槛。
-- 下一切片：处理当前任务目标的可信入口绑定阻塞，并继续横向建立其他模块的安全骨架。真实 provider、pi 集成继续保持未支持。
-- 现状：已有 core、Context、内存事件与状态端口、独立快照装载器和只投影的完成事件模块；集成示例由宿主显式组合装载器与编译器，尚非完整生产 SDK。
-- 验证：Node v24 下 `npm run check`（含固定 TypeScript 7.0.2 全模块严格检查）、`npm test`（88 项）及现有状态、快照、集成和观测示例通过；没有真实 provider、pi 集成或性能证据。
+- 当前层：L0 工程与契约、L1 受限只读编译仍在进行，尚未满足整体门槛。
+- 下一切片：先取得 Goal 可信入口绑定自动审查阻塞的处理结论；独立复核本轮语义 Reader、seal 标记和 dispatch 原型后，再按缺口矩阵推进可由仓库验证的契约与模块。真实 Provider/pi 继续标记为未支持。
+- 现状：已有 core、Context、Planner、语义只读 Reader、本地 dispatch 状态机原型、内存事件与状态端口、独立快照装载器和只投影的完成事件模块；集成示例由宿主显式组合，尚非完整生产 SDK。dispatch 原型不调用 Provider，也不验证真实派发阻断。
+- 验证：Node v24 下 `npm test`（117 项）、`npm run check`（含固定 TypeScript 7.0.2 全模块严格检查）、`npm run example:semantic`、`npm run example:dispatch` 和 `git diff --check` 通过。没有真实 Provider/pi、真实权限撤销、性能或评估证据。
 - 执行阻塞：当前任务目标可信入口绑定的实施任务被自动安全系统拦截（提示 Potentially unintended activity），尚未实现；需用户处理该拦截后继续。现有 goal 不具备设计要求的独立来源验证，不可据此声明生产安全。
 
 ## 模块状态
@@ -30,7 +30,8 @@ GLM `glm-5.3` 的一次全历史基线完成四轮，返回输入 3,007、输出
 | 插件与钩子 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 待建立 |
 | Skill 与长期记忆 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 15、17 为待评审提案，优先级待产品验证 |
 | Context Planner / ContextPlan IR | 进行中 | 进行中 | 未开始 | 未开始 | 未开始 | 新增 `src/planner` 受限 `context-plan/v1` IR/绑定/validator，并接入 Context 的选择排序、失败回退报告和 API 示例；无真实 Provider、生产发送门禁或模型评估 |
-| 语义投影 / 向量召回适配器 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 19 为待评审设计；没有 SemanticProjectionStore、LanceDB 适配器、TopicState 召回或性能/隔离证据 |
+| 语义投影 / 向量召回适配器 | 进行中 | 进行中 | 未开始 | 未开始 | 未开始 | `src/semantic` 提供固定快照、范围/授权/限额/取消边界的确定性只读 lexical/recency Reader；8 项测试及 `examples/semantic-api.mjs`。只返回派生候选，不 hydrate 权威正文；无 LanceDB、embedding、召回质量或性能证据 |
+| 本地 dispatch 原型 | 进行中 | 进行中 | 未开始 | 未开始 | 未开始 | `src/dispatch` 消费 SDK sealed result 的一次性 receipt 与本地状态流；测试及 `examples/dispatch-api.mjs`。不调用 Provider、不提供真实发送门禁、撤权复核或依赖闭包 |
 | 预算、渲染与协议 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 待建立 |
 | 生命周期与处理 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 待建立 |
 | 恢复与缓存 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 待建立 |
@@ -74,3 +75,5 @@ GLM `glm-5.3` 的一次全历史基线完成四轮，返回输入 3,007、输出
 | 9 | 消息权限与生命周期时间校验 | message 权限按 `user→user/data`、`assistant→data` 限定，授权决策须匹配 authority；expiresAt 校验 UTC RFC 3339 形态、日期范围及宽松格式拒绝；core/Context 独立复查通过 | 当前实现不支持 RFC 3339 闰秒；goal 仍无可信入口绑定，生产发送门禁未实现 |
 | 10 | 编译完成事件白名单投影 | 新增 `compile.completed` 结构投影、不可变输出、最小隐私字段测试、包导出和真实编译示例；全量测试 88 项、语法/类型检查与观测示例通过；独立复查确认未发现数据泄漏，要求明确说明结构投影不证明结果来源 | 不实现 observer handler、队列、投递状态或审计；runRef 假名化由宿主负责；目标可信入口绑定仍为自动审查阻塞 |
 | 11 | 受约束 Context Planner 原型 | 增加 `context-plan/v1`、Runtime 绑定摘要、只选本轮候选的 `select`/`rank` validator、宿主必需项策略与 core 复核、Context Capability 与 planned/fallback 报告、调用前授权/快照预检、候选数/字节限制、类型、测试及示例；`npm test`（97 项）、`npm run check`、Planner/Context 示例通过；独立复核完成 | 只在 Planner 调用故障时 propose 回退；非法计划、超限、授权/快照失败、取消/deadline 失败关闭；resolver 和 validator 快速拒绝超限数据/非法结构；无模型 Provider、工具/检索/Skill 计划与生产发送门禁；goal 可信入口绑定仍阻塞 |
+| 12 | 缺口矩阵、语义 Reader 与 dispatch 状态机原型 | 增加 `GAP-CLOSURE.md`；实现只读 lexical/recency Semantic Reader、core sealed compile marker、受限 planner metadata 附加和本地一次性 dispatch receipt/state machine；加入 RFC3339、超时/取消/总预算及完整模型绑定检查；`npm test`（112 项）、`npm run check`、Semantic/Dispatch/Planner 示例、`git diff --check` 通过 | 独立复核确认 seal 暴露、模型绑定、总预算、时间校验和 verifier 取消传播均已修订。goal 可信入口绑定、真实 Provider/pi 最终门禁、依赖闭包与撤权复核仍阻塞；Semantic Reader 需要上层 hydrate 权威来源并重新授权，向量适配器及性能/质量评估未实现 |
+| 13 | 代码审查修复 | 语义快照绑定实例身份、拒绝未绑定 sourceWatermark，取消后不启动排队授权；派发验证在启动前、完成后及签发 receipt 前检查取消/截止/超时，并向 verifier 传播中止信号；独立复核完成；117 项测试、类型和语法检查、Semantic/Dispatch 示例及 `git diff --check` 通过 | 忽略 AbortSignal 的宿主回调可能继续运行，迟到结果被丢弃；真实 Provider 门禁与其他外部证据仍未完成 |

@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { markSealedCompileResult } from "../internal/sealed-result.js";
 
 export const COMPILE_ERROR_CODES = Object.freeze([
   "InvalidRequest",
@@ -512,7 +513,8 @@ export function createEngine(config = {}) {
           reproducibility: "partial",
           manifest: { ...manifestBase, outputDigest },
         };
-        return { ok: true, result: deepFreeze(clone(result)) };
+        const sealedResult = markSealedCompileResult(deepFreeze(clone(result)));
+        return { ok: true, result: sealedResult };
       } catch (error) {
         const failure = error instanceof CompileFailure ? error : new CompileFailure("StageFailed", "UnexpectedCompileFailure", "compile");
         return { ok: false, error: deepFreeze(toError(failure, runId)) };
