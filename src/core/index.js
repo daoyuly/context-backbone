@@ -180,7 +180,20 @@ function validateRequest(request, options, tenancyMode) {
   }
   for (const key of ["sessionId", "branchId"]) ensureText(request.scope[key], `MissingScope_${key}`);
   if (tenancyMode !== "single-tenant") ensureText(request.scope.tenantId, "TenantRequired");
-  ensureText(request.goal, "GoalRequired");
+  const goal = request.goal;
+  if (typeof goal === "string") ensureText(goal, "GoalRequired");
+  else if (!isObject(goal) || typeof goal.text !== "string" || !goal.text || !isObject(goal.source)
+    || !isNonEmptyString(goal.source.type) || !isNonEmptyString(goal.source.ref) || !isNonEmptyString(goal.source.revision)
+    || Object.keys(goal.source).some((key) => !["type", "ref", "revision", "observedAt"].includes(key))
+    || (goal.source.observedAt !== undefined && !isUtcRfc3339(goal.source.observedAt))
+    || !isObject(goal.scope) || !sameScope(goal.scope, request.scope)
+    || Object.keys(goal).some((key) => !["text", "source", "scope", "turnRef", "policyRevision"].includes(key))) {
+    throw new CompileFailure("InvalidRequest", "InvalidGoalEnvelope");
+  } else {
+    if (goal.turnRef !== undefined && !isNonEmptyString(goal.turnRef)) throw new CompileFailure("InvalidRequest", "InvalidGoalEnvelope");
+    if (goal.policyRevision !== undefined && !isNonEmptyString(goal.policyRevision)) throw new CompileFailure("InvalidRequest", "InvalidGoalEnvelope");
+    if (goal.policyRevision !== undefined && goal.policyRevision !== request.snapshot.policyRevision) throw new CompileFailure("SnapshotConflict", "GoalPolicyRevisionMismatch");
+  }
   if (!isObject(request.model)) throw new CompileFailure("InvalidRequest", "ModelRequired");
   for (const key of ["provider", "api", "id", "modelRevision", "endpointRef", "endpointRevision", "capabilityRevision"]) {
     ensureText(request.model[key], `MissingModel_${key}`);
@@ -348,6 +361,8 @@ export function createEngine(config = {}) {
   const verifyAccess = config.verifyAccess;
   const verifyModelTarget = config.verifyModelTarget;
   const verifyCountCapability = config.verifyCountCapability;
+  const goalMode = config.goalMode ?? "compat";
+  const verifyGoal = config.verifyGoal;
   const safetyMarginTokens = config.safetyMarginTokens;
   const requiredItemIds = config.requiredItemIds;
   const configurationRevision = config.configurationRevision ?? "core-prototype-v1";
@@ -362,6 +377,8 @@ export function createEngine(config = {}) {
   if (typeof verifyAccess !== "function") throw new TypeError("createEngine requires verifyAccess");
   if (typeof verifyModelTarget !== "function") throw new TypeError("createEngine requires verifyModelTarget");
   if (typeof verifyCountCapability !== "function") throw new TypeError("createEngine requires verifyCountCapability");
+  if (!["compat", "strict"].includes(goalMode)) throw new TypeError("goalMode must be compat or strict");
+  if (goalMode === "strict" && typeof verifyGoal !== "function") throw new TypeError("strict goalMode requires verifyGoal");
   if (!Array.isArray(requiredItemIds) || requiredItemIds.some((id) => !isNonEmptyString(id))) throw new TypeError("createEngine requires requiredItemIds");
   const requiredIds = new Set(requiredItemIds);
   if (!Number.isSafeInteger(safetyMarginTokens) || safetyMarginTokens <= 0) throw new TypeError("createEngine requires a positive safetyMarginTokens");
@@ -378,6 +395,9 @@ export function createEngine(config = {}) {
         request = deepFreeze(clone(request));
         options = { ...options, access: deepFreeze(clone(options?.access)), snapshotBinding: deepFreeze(clone(options?.snapshotBinding)), signal };
         validateRequest(request, options, tenancyMode);
+        const goalEnvelope = typeof request.goal === "string" ? undefined : request.goal;
+        if (goalMode === "strict" && !goalEnvelope) throw new CompileFailure("AuthorizationDenied", "TrustedGoalEnvelopeRequired", "authorize");
+        let goalBinding;
         checkAbort(options.signal, options.deadlineAt, clock);
         if (!sameScope(request.scope, boundScope)) throw new CompileFailure("AuthorizationDenied", "EngineScopeMismatch", "initialize");
         if (!sameScope(request.snapshot, boundSnapshot)) throw new CompileFailure("SnapshotConflict", "EngineSnapshotMismatch", "initialize");
@@ -397,6 +417,17 @@ export function createEngine(config = {}) {
           runOptions, "initialize", "SnapshotVerifierFailed",
         );
         if (bindingVerified !== true) throw new CompileFailure("SnapshotConflict", "SnapshotBindingUnverified", "initialize");
+        if (goalEnvelope && typeof verifyGoal === "function") {
+          const verified = await callDependency(
+            () => verifyGoal(deepFreeze(clone(goalEnvelope)), { scope: request.scope, access: options.access, snapshot: request.snapshot, signal: options.signal, deadlineAt: options.deadlineAt }),
+            runOptions, "authorize", "GoalVerificationFailed",
+          );
+          if (!verified || verified.verified !== true || !isNonEmptyString(verified.bindingRef) || !isNonEmptyString(verified.resolverRevision)) {
+            throw new CompileFailure("AuthorizationDenied", "GoalSourceUnverified", "authorize");
+          }
+          goalBinding = { mode: "verified", source: clone(goalEnvelope.source), scope: clone(goalEnvelope.scope), ...(goalEnvelope.turnRef === undefined ? {} : { turnRef: goalEnvelope.turnRef }), ...(goalEnvelope.policyRevision === undefined ? {} : { policyRevision: goalEnvelope.policyRevision }),
+            bindingRef: verified.bindingRef, resolverRevision: verified.resolverRevision, sourceDigest: digest(goalEnvelope) };
+        }
         checkAbort(options.signal, options.deadlineAt, clock);
         const startedAt = nowIso(clock);
         validateTools(request.tools);
@@ -445,7 +476,7 @@ export function createEngine(config = {}) {
         if (seen.has(`${runId}:goal`)) {
           throw new CompileFailure("InvalidRequest", "ReservedMessageId", "render");
         }
-        messages.push({ id: `${runId}:goal`, itemIds: [], role: "user", content: [{ type: "text", text: request.goal }] });
+        messages.push({ id: `${runId}:goal`, itemIds: [], role: "user", content: [{ type: "text", text: goalEnvelope?.text ?? request.goal }] });
         checkAbort(options.signal, options.deadlineAt, clock);
         if (countRequest === defaultCounter) throw new CompileFailure("DependencyFailed", "ExperimentalCounterUnsupported", "budget");
         const countedRequest = deepFreeze(clone({ model: request.model, messages, tools: request.tools }));
@@ -496,6 +527,7 @@ export function createEngine(config = {}) {
           snapshotBinding: clone(options.snapshotBinding),
           authorizationRevision: options.access.authorizationRevision,
           inputBinding: { canonicalizationRevision: "json-key-sort-v1", requestDigest: digest(request), accessDigest: digest(options.access) },
+          goalBinding: goalBinding ?? { mode: "compat-unverified", goalDigest: digest(request.goal) },
           configurationRevision,
           pipelineRevision,
           plugins: [],

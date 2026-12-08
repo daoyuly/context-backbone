@@ -1,7 +1,9 @@
-import type { AccessContext, CompileError, CompileResult, ContextScope, EngineConfig, ModelTarget, SnapshotBinding, SnapshotRef } from "../core/index.js";
+import type { AccessContext, CompileError, CompileResult, ContextScope, EngineConfig, GoalEnvelope, ModelTarget, SnapshotBinding, SnapshotRef } from "../core/index.js";
 
 export declare class ContextError extends Error { readonly code: string; constructor(code: string); }
 export interface ContextConfig extends Pick<EngineConfig, "safetyMarginTokens" | "tenancyMode" | "verifyAccess" | "verifySnapshotBinding" | "verifyModelTarget" | "verifyCountCapability" | "authorizeItem" | "clock"> {
+  readonly goalMode?: "compat" | "strict";
+  readonly verifyGoal?: NonNullable<EngineConfig["verifyGoal"]>;
   readonly countRequest: NonNullable<EngineConfig["countRequest"]>;
   readonly scope: ContextScope;
   readonly snapshot: SnapshotRef;
@@ -34,6 +36,6 @@ export type ContextBuildOutcome = { readonly ok: true; readonly result: CompileR
 export interface Context {
   readonly revision: string;
   add(message: { readonly role: "user" | "assistant"; readonly content: string }, options?: { readonly expectedRevision?: string }): Promise<{ readonly id: string; readonly revision: string }>;
-  build(input: { readonly goal: string; readonly query?: string; readonly signal?: AbortSignal; readonly deadlineAt?: string; readonly tools?: readonly [] }): Promise<ContextBuildOutcome>;
+  build(input: { readonly goal: string | GoalEnvelope; readonly query?: string; readonly signal?: AbortSignal; readonly deadlineAt?: string; readonly tools?: readonly [] }): Promise<ContextBuildOutcome>;
 }
 export declare function createContext(config: ContextConfig): Context;

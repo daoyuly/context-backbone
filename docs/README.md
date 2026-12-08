@@ -11,19 +11,21 @@ ContextBackbone 面向 Agent 的上下文构建和管理。当前仓库主要包
 | 理解 Build 阶段和扩展机制 | [Build 编排与公开扩展契约](context-engineering-sdk/16-build-extension.md) |
 | 了解小模型如何提出受约束的上下文计划 | [Context Planner 与编译式构建](context-engineering-sdk/18-context-planner.md) |
 | 了解语义索引、话题聚合与记忆唤醒如何接入 Context | [语义投影与召回设计](context-engineering-sdk/19-semantic-projection-store.md) |
+| 了解跨 Agent 复用 Context 的设计方向 | [互操作上下文与受控导入导出](context-engineering-sdk/20-interoperable-context.md) |
 | 查看完整设计、契约与专题索引 | [详细设计索引](context-engineering-sdk/README.md) |
 | 查看当前实现与证据 | [实施状态](context-engineering-sdk/IMPLEMENTATION-STATUS.md) |
+| 评估当前实现的接入体验和适用范围 | [实现可用性评估](context-engineering-sdk/21-implementation-usability-review.md) |
 | 查看首个公共 API 切片 | [L0/L1 公共 API 实现](context-engineering-sdk/02-public-api.md) |
-| 运行真实模型的探索性切片 | [GLM Agent 垂直切片](../examples/vertical-slice/README.md) |
+| 运行 SDK 接入的 GLM Agent 探索性切片 | [GLM Agent 垂直切片](../examples/vertical-slice/README.md) |
 | 浏览 Agent、工作流与 RAG 场景 | [20 个生命周期示例](../examples/lifecycle/README.md) |
 
 ## 文档层次
 
 - [动态上下文设计指南](context-design.md)提供背景；[原设计提案](context-engineering-sdk-design.md)保留早期完整方案。
 - [01–14 详细设计](context-engineering-sdk/README.md)细化底层模型、管线、授权、恢复、验证和交付契约。
-- [15–19 详细设计](context-engineering-sdk/README.md)补充顶层体验、宏观 Build 阶段、长期记忆插件、受约束的 Context Planner 和语义投影/召回层。它们是待评审提案；与底层设计的待决映射以各专题为准。
+- [15–20 详细设计](context-engineering-sdk/README.md)补充顶层体验、宏观 Build 阶段、长期记忆插件、受约束的 Context Planner、语义投影/召回层和互操作上下文方向。它们是待评审提案；与底层设计的待决映射以各专题为准。
 - [设计进度](context-engineering-sdk/PROGRESS.md)记录文档静态复查及开放问题；它不代表 SDK 已实现。
 
 ## 当前产品验证重点
 
-先验证一个多轮工具调用 Agent：开发者能否接入上下文构建，观察保留和排除的历史，并与全历史基线比较任务质量、用量和延迟。垂直切片是独立探索代码，不是 SDK 实现；GLM 基线曾完成，受预算模式尚未完成对照运行，不能据此得出收益结论。详见[实施状态](context-engineering-sdk/IMPLEMENTATION-STATUS.md)。
+已完成首个由 Context API 参与每次 GLM 请求的多轮工具调用垂直切片，可观察历史保留/排除并运行全历史 baseline。当前是有限的示例级集成；一次低预算运行丢失了旧轮次中的关键事实，尚不能据此得出收益结论。详见[实施状态](context-engineering-sdk/IMPLEMENTATION-STATUS.md)和[运行记录](../examples/vertical-slice/RUN-2026-12-08.md)。

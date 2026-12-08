@@ -80,6 +80,15 @@ function validScope(scope) {
   return scope && typeof scope === "object" && typeof scope.sessionId === "string" && scope.sessionId.length > 0 && typeof scope.branchId === "string" && scope.branchId.length > 0;
 }
 
+function validSourceTime(value) {
+  if (typeof value !== "string") return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2}):(\d{2})(?:\.(\d+))?[Zz]$/.exec(value);
+  if (!match || !Number.isFinite(Date.parse(value))) return false;
+  const [, y, m, d, h, min, s] = match.map(Number);
+  const days = [31, (y % 4 === 0 && (y % 100 !== 0 || y % 400 === 0)) ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return m >= 1 && m <= 12 && d >= 1 && d <= days[m - 1] && h <= 23 && min <= 59 && s <= 59;
+}
+
 export class ContextError extends Error {
   constructor(code) {
     super(code);
@@ -110,6 +119,10 @@ export function createContext(config) {
     if (typeof originalSnapshot[key] !== "string" || !originalSnapshot[key]) throw new TypeError(`${key} is required`);
   }
   const { authorizeWrite, verifyInitialSnapshot, resolveSnapshotBinding, verifyAccess, verifySnapshotBinding, verifyModelTarget, verifyCountCapability, authorizeItem, countRequest, clock, tenancyMode, safetyMarginTokens } = config;
+  const goalMode = config.goalMode ?? "compat";
+  const verifyGoal = config.verifyGoal;
+  if (!["compat", "strict"].includes(goalMode)) throw new TypeError("goalMode must be compat or strict");
+  if (goalMode === "strict" && typeof verifyGoal !== "function") throw new TypeError("strict goalMode requires verifyGoal");
   const planner = config.planner;
   const plannerMode = config.plannerMode ?? "propose";
   if (planner !== undefined && typeof planner !== "function") throw new TypeError("planner must be a function");
@@ -170,16 +183,45 @@ export function createContext(config) {
     },
 
     async build(input) {
-      if (!input || typeof input.goal !== "string" || !input.goal || (input.query !== undefined && typeof input.query !== "string") || (input.tools !== undefined && (!Array.isArray(input.tools) || input.tools.length))) throw new ContextError("UnsupportedBuildInput");
-      const { goal, query, signal, deadlineAt } = input;
+      if (!input || (typeof input.goal !== "string" && (!input.goal || typeof input.goal !== "object")) || (input.query !== undefined && typeof input.query !== "string") || (input.tools !== undefined && (!Array.isArray(input.tools) || input.tools.length))) throw new ContextError("UnsupportedBuildInput");
+      let { goal, query, signal, deadlineAt } = input;
       const capturedItems = copy(materials);
       const capturedSnapshot = freeze({ eventRevision: revision, stateRevision, policyRevision });
+      let preverifiedGoal;
+      if (typeof goal === "string") {
+        if (!goal || goalMode === "strict") throw new ContextError("TrustedGoalEnvelopeRequired");
+      } else {
+        goal = freeze(cloneJson(goal));
+        if (typeof goal.text !== "string" || !goal.text || !goal.source || typeof goal.source !== "object" || typeof goal.source.type !== "string" || !goal.source.type || typeof goal.source.ref !== "string" || !goal.source.ref || typeof goal.source.revision !== "string" || !goal.source.revision || !isDeepStrictEqual(goal.scope, scope)
+          || Array.isArray(goal.source) || Object.keys(goal.source).some((key) => !["type", "ref", "revision", "observedAt"].includes(key))
+          || (goal.source.observedAt !== undefined && !validSourceTime(goal.source.observedAt))
+          || (goal.policyRevision !== undefined && goal.policyRevision !== capturedSnapshot.policyRevision)
+          || (goal.turnRef !== undefined && (typeof goal.turnRef !== "string" || !goal.turnRef))
+          || Object.keys(goal).some((key) => !["text", "source", "scope", "turnRef", "policyRevision"].includes(key))) throw new ContextError("InvalidGoalEnvelope");
+        if (typeof verifyGoal !== "function" && goalMode === "strict") throw new ContextError("GoalVerifierUnavailable");
+      }
       await withLimit(initialize, signal, deadlineAt, snapshotTimeoutMs);
       let snapshotBinding;
       try {
         const resolvedBinding = await withLimit(() => resolveSnapshotBinding({ scope, snapshot: capturedSnapshot, access, signal }), signal, deadlineAt, snapshotTimeoutMs);
         snapshotBinding = planner ? freeze(cloneJson(resolvedBinding)) : resolvedBinding;
       } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("SnapshotResolutionFailed"); }
+      if (planner) {
+        let accessApproved;
+        try { accessApproved = await withLimit(() => verifyAccess(access, { scope, signal }), signal, deadlineAt, snapshotTimeoutMs, "AccessVerificationTimeout"); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("AccessVerificationFailed"); }
+        if (accessApproved !== true) throw new ContextError("AccessDenied");
+        let modelApproved;
+        try { modelApproved = await withLimit(() => verifyModelTarget(model, { scope, access, signal }), signal, deadlineAt, snapshotTimeoutMs, "ModelVerificationTimeout"); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("ModelVerificationFailed"); }
+        if (modelApproved !== true) throw new ContextError("ModelTargetUnverified");
+        if (!snapshotBinding || !isDeepStrictEqual(snapshotBinding.scope, scope) || !isDeepStrictEqual(snapshotBinding.snapshot, capturedSnapshot)) throw new ContextError("SnapshotBindingUnverified");
+        let snapshotApproved;
+        try { snapshotApproved = await withLimit(() => verifySnapshotBinding(snapshotBinding, { scope, snapshot: capturedSnapshot, signal }), signal, deadlineAt, snapshotTimeoutMs, "SnapshotVerificationTimeout"); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("SnapshotVerificationFailed"); }
+        if (snapshotApproved !== true) throw new ContextError("SnapshotBindingUnverified");
+        if (typeof goal !== "string" && typeof verifyGoal === "function") {
+          try { preverifiedGoal = await withLimit(() => verifyGoal(goal, { scope, access, snapshot: capturedSnapshot, signal, deadlineAt }), signal, deadlineAt, snapshotTimeoutMs, "GoalVerificationTimeout"); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("GoalVerificationFailed"); }
+          if (!preverifiedGoal || preverifiedGoal.verified !== true || typeof preverifiedGoal.bindingRef !== "string" || !preverifiedGoal.bindingRef || typeof preverifiedGoal.resolverRevision !== "string" || !preverifiedGoal.resolverRevision) throw new ContextError("GoalSourceUnverified");
+        }
+      }
       let plannedItems = capturedItems;
       let plannerReport;
       let requiredItemIds = [];
@@ -196,16 +238,6 @@ export function createContext(config) {
         if (requiredItemIds.some((id) => !capturedItems.some((item) => item.id === id))) throw new ContextError("RequiredCandidateMissing");
       }
       if (planner) {
-        let accessApproved;
-        try { accessApproved = await withLimit(() => verifyAccess(access, { scope, signal }), signal, deadlineAt, snapshotTimeoutMs, "AccessVerificationTimeout"); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("AccessVerificationFailed"); }
-        if (accessApproved !== true) throw new ContextError("AccessDenied");
-        let modelApproved;
-        try { modelApproved = await withLimit(() => verifyModelTarget(model, { scope, access, signal }), signal, deadlineAt, snapshotTimeoutMs, "ModelVerificationTimeout"); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("ModelVerificationFailed"); }
-        if (modelApproved !== true) throw new ContextError("ModelTargetUnverified");
-        if (!snapshotBinding || !isDeepStrictEqual(snapshotBinding.scope, scope) || !isDeepStrictEqual(snapshotBinding.snapshot, capturedSnapshot)) throw new ContextError("SnapshotBindingUnverified");
-        let snapshotApproved;
-        try { snapshotApproved = await withLimit(() => verifySnapshotBinding(snapshotBinding, { scope, snapshot: capturedSnapshot, signal }), signal, deadlineAt, snapshotTimeoutMs, "SnapshotVerificationTimeout"); } catch (error) { if (error instanceof ContextError) throw error; throw new ContextError("SnapshotVerificationFailed"); }
-        if (snapshotApproved !== true) throw new ContextError("SnapshotBindingUnverified");
         const maxCandidates = Math.min(plannerLimits?.maxCandidates ?? 512, 512);
         const maxCatalogBytes = Math.min(plannerLimits?.maxCatalogBytes ?? 65536, 65536);
         if (!Number.isSafeInteger(maxCandidates) || maxCandidates <= 0 || !Number.isSafeInteger(maxCatalogBytes) || maxCatalogBytes <= 0 || capturedItems.length > maxCandidates) throw new ContextError("PlanLimitExceeded");
@@ -233,7 +265,7 @@ export function createContext(config) {
         });
         let proposal;
         try {
-          proposal = await withLimit(() => planner(freeze({ goal, ...(query === undefined ? {} : { query }), candidates: freeze(copy(catalog)), binding }), { signal, deadlineAt }), signal, deadlineAt, snapshotTimeoutMs, "PlannerTimeout");
+          proposal = await withLimit(() => planner(freeze({ goal: typeof goal === "string" ? goal : goal.text, ...(query === undefined ? {} : { query }), candidates: freeze(copy(catalog)), binding }), { signal, deadlineAt }), signal, deadlineAt, snapshotTimeoutMs, "PlannerTimeout");
         } catch (error) {
           if (error instanceof ContextError && ["Cancelled", "DeadlineExceeded"].includes(error.code)) throw error;
           if (plannerMode === "required") throw new ContextError(error instanceof ContextError ? error.code : "PlannerUnavailable");
@@ -256,7 +288,13 @@ export function createContext(config) {
         requiredItemIds, safetyMarginTokens,
         verifyAccess, verifySnapshotBinding, verifyCountCapability,
         verifyModelTarget, authorizeItem,
-        countRequest, clock, tenancyMode,
+        countRequest, clock, tenancyMode, goalMode,
+        verifyGoal: typeof goal === "string" || typeof verifyGoal !== "function" ? undefined : planner ? async (candidate, context) => {
+          if (!preverifiedGoal || !isDeepStrictEqual(candidate, goal) || !isDeepStrictEqual(context.scope, scope) || !isDeepStrictEqual(context.snapshot, capturedSnapshot)) return { verified: false };
+          const current = await verifyGoal(candidate, context);
+          if (!current || current.verified !== true || current.bindingRef !== preverifiedGoal.bindingRef || current.resolverRevision !== preverifiedGoal.resolverRevision) return { verified: false };
+          return current;
+        } : verifyGoal,
       });
       const outcome = await engine.compile({ scope, snapshot: capturedSnapshot, goal, ...(query === undefined ? {} : { query }), model, systemInstructions: [], tools: [] }, { access, snapshotBinding, signal, deadlineAt });
       if (plannerReport && outcome.ok) return Object.freeze({ ok: true, result: withSealedCompileMetadata(outcome.result, { planner: plannerReport }) });

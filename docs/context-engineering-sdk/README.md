@@ -4,6 +4,8 @@
 
 后续编码的分层工作循环和实施状态分别见 [IMPLEMENTATION-LOOP.md](IMPLEMENTATION-LOOP.md) 与 [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md)。
 
+当前实现的接入体验、能力边界与 Go / No-Go 判断见[实现可用性评估](21-implementation-usability-review.md)；该评估基于静态审阅，未在本轮运行测试或模型调用。
+
 首个 L0/L1 公共 API 与只读内存编译切片见 [02-public-api.md](02-public-api.md)，运行示例见 [`examples/api.mjs`](../../examples/api.mjs)；示例只编译，不调用模型或工具。
 
 受限的内存 Context 外观及其边界见 [15-context-implementation.md](15-context-implementation.md)。
@@ -57,10 +59,11 @@
 | 17 | [长期记忆插件设计](17-long-term-memory.md) | 插件实例 | 03、07、09、15、16 |
 | 18 | [受约束的 Context Planner 与编译式上下文构建](18-context-planner.md) | 动态上下文计划与小模型提案 | 02、04、05、06、09、10、12、13、15、16 |
 | 19 | [语义投影、召回索引与话题工作集](19-semantic-projection-store.md) | 可选向量索引、记忆唤醒、话题信号与短期候选集；本地只读 Reader 原型见文档实现状态 | 02、03、04、06、08、09、10、12、13、17、18 |
+| 20 | [互操作上下文与受控导入导出](20-interoperable-context.md) | 跨 Agent 的可移植素材、格式适配、可见性与私有状态边界 | 02、09、10、14、15、16、17、18、19 |
 
 原文章节主归属：1–4 → 01；5 → 02；6 → 03；7 → 04/06/07；8 → 05；9 → 01/04/11；10 → 08；11 → 09；12 → 11/12；13 → 10/12；14 → 13；15 → 14。交叉引用用于细化，不改变原文约束。
 
-15–19 是后续产品与架构讨论形成的补充设计；Context/Planner、语义 Reader 和模拟 dispatch 状态机已有受限本地原型，但完整 Build、长期记忆、真实 Planner Provider、语义检索适配器和生产发送门禁尚未交付。不自动替换 01–14 的底层契约。存在不同选择时以各文档标记的待决事项为准，需经评审后统一。
+15–20 是后续产品与架构讨论形成的补充设计；Context/Planner、语义 Reader 和模拟 dispatch 状态机已有受限本地原型，互操作上下文目前仅为变更登记，完整 Build、长期记忆、真实 Planner Provider、语义检索适配器、导入导出适配器和生产发送门禁尚未交付。不自动替换 01–14 的底层契约。存在不同选择时以各文档标记的待决事项为准，需经评审后统一。
 
 ## 全文约定
 

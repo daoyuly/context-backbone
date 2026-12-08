@@ -8,8 +8,8 @@
 
 | 缺口 | 当前证据 | 仓库内可完成的切片 | 需要外部输入或真实环境的部分 |
 |---|---|---|---|
-| Goal 可信来源绑定 | `CompileRequest.goal` 是字符串；Context 调用者可直接提供；planner digest 证明输入一致，不证明来源可信 | 先确定受信入口 API、sourceRef/revision/scope/policy 绑定及 strict/compat 语义；编写正反类型和运行时夹具 | 宿主需提供可信 turn/source resolver 与可验证授权能力。先前尝试实现该入口曾被自动安全审查拦截；在解决该阻塞前不宣称已绑定 |
-| 发送门禁 | Compile 成功只表示编译成功；当前无 pi/provider dispatch 层 | 已有一次性 receipt、本地状态机、内部封存标记和完整编译模型绑定；仅用模拟 dispatch 测试状态 | receipt 不授权实际发送；provider 前最后检查、真实零派发/正常错误终态、实时撤权和依赖闭包需要具体宿主与 provider 集成 |
+| Goal 可信来源绑定 | 历史字符串入口不能证明来源 | 新增可选 strict GoalEnvelope；Context 在访问和快照预检后、planner 前解析来源，Core 编译时重新解析并要求 bindingRef/resolverRevision 相同；manifest 标明 verified/compat-unverified | verifier 必须连接可信 turn/source store、主体和策略；本地 demo verifier 仅验证内存 fixture。摘要不自证来源真实性 |
+| 发送门禁 | Compile 成功只表示编译成功；旧 receipt 不绑定 Provider payload | 新增 `createBoundDispatcher`：仅接受 verified Goal 的 sealed result，固定绑定 endpoint/method/adapter revision/请求体 digest；发送前宿主 verifier 核验，transport 只收到已固定请求体，开始传输后不自动重试 | 仍需具体宿主提供可信 adapter、完整来源/撤权闭包和受控网络出口；API 不能防止旁路网络或消除 TOCTOU，尚无生产 Provider/pi 全局阻断证据 |
 | 语义候选召回 | 设计 19 已定义只读 Reader；有本地内存实现 | 确定性 lexical reader、范围/快照/限额/取消边界、严格 UTC RFC 3339 和默认 30 秒 verifier 超时；不返回权威正文、不隐式写回 | 当前逐候选串行授权是 O(N)；LanceDB、embedding、混合排序、跨进程一致性、召回质量和性能须按目标部署验证 |
 | Planner | `context-plan/v1` 只支持本轮候选 select/rank | 已有 schema、binding、validator、required 义务和故障回退原型 | 模型选择、出站政策、费用/时延、真实 Agent 效果评估及工具/检索计划需宿主证据 |
 | 预算与协议 | core 有受限计数端口，示例计数器为 synthetic/estimated | 增加声明式能力边界与协议夹具，继续保持不完整能力拒绝 | Provider tokenizer、工具参数/多模态精确计数、最终参数门禁需要具体 Provider |
@@ -19,8 +19,8 @@
 ## 分层实施顺序
 
 1. **本地安全骨架**：补齐只读语义 Reader 与确定性夹具；同步 API、类型、包导出、文档和示例。
-2. **信任契约决策**：在不接触 provider 的条件下确定 GoalEnvelope 和 strict mode 的类型/API 方案；保留当前自动审查阻塞的记录。
-3. **内部 dispatch 状态机**：本轮已提供无 Provider 的一次性 receipt 与模拟状态机原型；它只接受 SDK seal 的结果，并显式标注不具备真实发送门禁。GoalEnvelope、可信来源绑定和编译依赖闭包仍未解决，不能把该原型升级为生产能力。
+2. **Goal 信任契约原型**：已实现 GoalEnvelope strict/compat 入口、来源 resolver 预检/编译重验和 manifest binding；生产可信 resolver 仍需要宿主后端。
+3. **精确请求派发原型**：已实现绑定不可变请求体的单次 dispatcher，并接入 GLM 切片；完整内部依赖闭包、真实撤权、全局网络阻断与 pi/provider 错误流仍未解决，不能声明生产派发安全。
 4. **跨模块功能轮转**：按 15–19 的依赖逐步补生命周期、恢复、插件和观测接口；每个切片都要有反例测试。
 5. **真实宿主证据**：取得授权系统、精确计数、Provider/pi 和目标任务后，执行 11–14 的门槛、成本/延迟/安全评估。
 
@@ -31,3 +31,4 @@
 | 日期 | 切片 | 结果 | 未完成 |
 |---|---|---|---|
 | 2026-12-07 | 缺口矩阵、语义 Reader 与本地 dispatch 状态机 | `src/semantic` 确定性只读 lexical/recency Reader，支持严格 UTC 时间、全局搜索预算、单次 verifier 超时和超时/取消传播；`src/dispatch` 一次性 receipt 和本地状态流，绑定完整编译模型；core seal 仅允许附加 planner 元数据；112 项测试、`npm run check`、semantic/dispatch/planner 示例及 `git diff --check` 通过，独立复核通过 | Goal trusted binding、真实 Provider/pi 最终门禁和依赖闭包、LanceDB/embedding、性能/召回质量、真实授权和业务评估 |
+| 2026-12-08 | Goal 来源绑定与请求边界串联 | strict Goal envelope 绑定当前 turn source，manifest 携带 resolver binding；`createBoundDispatcher` 固定绑定请求体并接入 GLM 切片；官方端点四轮 smoke 成功 | 单进程演示 verifier 不是生产身份/ACL 后端；不提供完整素材依赖闭包、撤权事务、旁路网络控制或零 TOCTOU 证明；待拒绝/取消/篡改验证与重复评估 |

@@ -1,22 +1,28 @@
 # SDK 实施状态
 
-更新时间：2026-12-07（Asia/Shanghai）。本台账于 11-16 初始化；当前是本地原型与契约逐层补齐阶段，SDK 尚未达到生产交付门槛。缺口收敛矩阵见 [GAP-CLOSURE.md](GAP-CLOSURE.md)，规则见 [IMPLEMENTATION-LOOP.md](IMPLEMENTATION-LOOP.md)，设计复查与既有 Q 编号见 [PROGRESS.md](PROGRESS.md)。
+更新时间：2026-12-08（Asia/Shanghai）。本台账于 11-16 初始化；当前是本地原型与契约逐层补齐阶段，SDK 尚未达到生产交付门槛。缺口收敛矩阵见 [GAP-CLOSURE.md](GAP-CLOSURE.md)，规则见 [IMPLEMENTATION-LOOP.md](IMPLEMENTATION-LOOP.md)，设计复查与既有 Q 编号见 [PROGRESS.md](PROGRESS.md)。
 
 ## 2026-11-18 状态补充
 
-SDK 工程、公共 API 和生产能力仍未交付。后续新增了 [20 个生命周期演示](../../examples/lifecycle/README.md)及[真实模型垂直切片](../../examples/vertical-slice/README.md)；它们是独立探索代码，不是 SDK 实现或安全边界。
+SDK 工程、公共 API 和生产能力仍未交付。后续新增了 [20 个生命周期演示](../../examples/lifecycle/README.md)和 GLM 垂直切片；该段历史说明记录的是当时独立探索版本，2026-12-08 已将切片改为有限使用 Context API，详见下文。示例仍不是生产安全边界。
 
 GLM `glm-5.3` 的一次全历史基线完成四轮，返回输入 3,007、输出 661 Token；一次受限上下文运行在第三轮因字符预算不足退出，调整预算后的两次运行分别在部分轮次后请求超时。失败请求的费用未知；尚无完整的配对结果，不能推断质量、成本或延迟收益。以上为会话中记录的探索结果，尚未建立持久化实验记录或独立评估。
 
-下一产品验证重点是完成真实工具调用 Agent 的可重复对照：固定任务和配置，保存成功及失败记录，评估答案、完整成本、延迟和接入体验。长期记忆、Skill、RAG 和插件的优先级仍需据此决定。
+下一产品验证重点是对已完成的 Agent 切片做可重复配对评估：固定任务和配置，保存成功及失败记录，评估答案、完整成本、延迟和接入体验。长期记忆、Skill、RAG 和插件的优先级仍需据此决定。
+
+## 2026-12-08 SDK 接入的 Agent 垂直切片
+
+`examples/vertical-slice/agent.mjs` 已改为每次 GLM 请求前调用 `createContext().build()`；SDK 的必需 Planner 选择完整会话轮次，宿主依输出素材 ID 恢复并发送原始 GLM 消息组，从而保留 assistant tool call 与 tool result 协议。system/tool 定义、Provider 请求映射和工具执行仍由示例宿主负责。该边界是当前 Core 不支持原生工具协议和非空工具定义下的有限集成，不代表通用 Provider adapter。
+
+2026-12-08 对配置的 `glm-5.3` 执行了三次单次探索运行：默认 6,000 字符 Context（输入/输出 3,321/902 tokens，约 16.2 秒）保留全部历史并回答三个目标事实；3,000 字符 Context（3,039/797 tokens，约 15.6 秒）成功裁切，但最终丢失首轮不可从工具恢复的 `CEDAR-42`；全历史 baseline（3,076/642 tokens，约 12.7 秒）回答三个目标事实。结果记录见[运行记录](../../examples/vertical-slice/RUN-2026-12-08.md)。这是小样本功能验证，不足以推断质量、成本或延迟收益；授权/计数均为演示夹具，尚无生产安全证据。
 
 ## 当前恢复点
 
 - 当前层：L0 工程与契约、L1 受限只读编译仍在进行，尚未满足整体门槛。
-- 下一切片：先取得 Goal 可信入口绑定自动审查阻塞的处理结论；独立复核本轮语义 Reader、seal 标记和 dispatch 原型后，再按缺口矩阵推进可由仓库验证的契约与模块。真实 Provider/pi 继续标记为未支持。
-- 现状：已有 core、Context、Planner、语义只读 Reader、本地 dispatch 状态机原型、内存事件与状态端口、独立快照装载器和只投影的完成事件模块；集成示例由宿主显式组合，尚非完整生产 SDK。dispatch 原型不调用 Provider，也不验证真实派发阻断。
-- 验证：Node v24 下 `npm test`（117 项）、`npm run check`（含固定 TypeScript 7.0.2 全模块严格检查）、`npm run example:semantic`、`npm run example:dispatch` 和 `git diff --check` 通过。没有真实 Provider/pi、真实权限撤销、性能或评估证据。
-- 执行阻塞：当前任务目标可信入口绑定的实施任务被自动安全系统拦截（提示 Potentially unintended activity），尚未实现；需用户处理该拦截后继续。现有 goal 不具备设计要求的独立来源验证，不可据此声明生产安全。
+- 下一切片：对 Goal 来源绑定和 bound dispatcher 执行拒绝/取消/篡改情形验证；随后将有限 GLM 示例推进为可重复配对评估。真实宿主身份/ACL、pi 最终阻断和生产撤权事务仍未支持。
+- 现状：已有 core、Context、Planner、语义只读 Reader、旧 dispatch 状态机和新增单次 bound dispatcher、内存事件与状态端口及固定快照装载器。strict Goal envelope 可将来源绑定进 manifest；GLM 示例使用 envelope 与 bound dispatcher，但使用内存 verifier，仍非生产 SDK。
+- 验证：既有 Node v24 下 `npm test`（117 项）和 `npm run check` 记录未在本轮重跑。本轮执行 `node --check`、`git diff --check`，并以 `.env` 配置对智谱官方 GLM 端点运行 strict Goal + bound dispatch 四轮 smoke 成功；无真实 ACL 撤销、全局网络阻断、pi 集成或重复评估证据。
+- 历史阻塞：可信 Goal 入口此前曾被自动安全审查拦截；当前仓库已实现 strict/compat API 原型，该历史阻塞不代表当前代码仍未实现，也不等于已取得生产信任证明。
 
 ## 模块状态
 
@@ -31,6 +37,7 @@ GLM `glm-5.3` 的一次全历史基线完成四轮，返回输入 3,007、输出
 | Skill 与长期记忆 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 15、17 为待评审提案，优先级待产品验证 |
 | Context Planner / ContextPlan IR | 进行中 | 进行中 | 未开始 | 未开始 | 未开始 | 新增 `src/planner` 受限 `context-plan/v1` IR/绑定/validator，并接入 Context 的选择排序、失败回退报告和 API 示例；无真实 Provider、生产发送门禁或模型评估 |
 | 语义投影 / 向量召回适配器 | 进行中 | 进行中 | 未开始 | 未开始 | 未开始 | `src/semantic` 提供固定快照、范围/授权/限额/取消边界的确定性只读 lexical/recency Reader；8 项测试及 `examples/semantic-api.mjs`。只返回派生候选，不 hydrate 权威正文；无 LanceDB、embedding、召回质量或性能证据 |
+| 互操作上下文 / 导入导出 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 20 仅完成设计变更登记；无 Import/Export adapter、manifest、格式兼容、能力协商或跨 Agent round-trip 证据 |
 | 本地 dispatch 原型 | 进行中 | 进行中 | 未开始 | 未开始 | 未开始 | `src/dispatch` 消费 SDK sealed result 的一次性 receipt 与本地状态流；测试及 `examples/dispatch-api.mjs`。不调用 Provider、不提供真实发送门禁、撤权复核或依赖闭包 |
 | 预算、渲染与协议 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 待建立 |
 | 生命周期与处理 | 未开始 | 未开始 | 未开始 | 未开始 | 未开始 | 待建立 |

@@ -30,6 +30,20 @@ test("writes messages explicitly and compiles the fixed snapshot", async () => {
   assert.equal(outcome.result.messages[0].content[0].text, "first message");
 });
 
+test("does not repeat final verifiers when no planner is configured", async () => {
+  const calls = { access: 0, model: 0, snapshot: 0 };
+  const context = makeContext({
+    verifyAccess: async () => { calls.access += 1; return calls.access === 1; },
+    verifyModelTarget: async () => { calls.model += 1; return calls.model === 1; },
+    verifySnapshotBinding: async () => { calls.snapshot += 1; return calls.snapshot === 1; },
+  });
+  await context.add({ role: "user", content: "message" });
+  calls.access = 0;
+  const outcome = await context.build({ goal: "answer" });
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(calls, { access: 1, model: 1, snapshot: 1 });
+});
+
 test("serializes conditional writes and rejects a stale revision", async () => {
   const context = makeContext();
   const writes = await Promise.allSettled([

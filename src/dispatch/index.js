@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { performance } from "node:perf_hooks";
 import { isSealedCompileResult } from "../internal/sealed-result.js";
 
@@ -145,6 +145,189 @@ export function createSendGate(outcome, { verify, clock = () => Date.now(), veri
           return Object.freeze({ attemptRef, state: "terminal", outcome });
         },
       });
+    },
+  });
+}
+
+function validateBoundRequest({ endpoint, method, adapterRevision, body }) {
+  if (typeof endpoint !== "string" || endpoint.length > 4096) throw new DispatchGateError("InvalidEndpoint");
+  let parsed;
+  try { parsed = new URL(endpoint); } catch { throw new DispatchGateError("InvalidEndpoint"); }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) throw new DispatchGateError("InvalidEndpoint");
+  if (typeof method !== "string" || !/^[A-Z]{3,10}$/.test(method)) throw new DispatchGateError("InvalidMethod");
+  if (typeof adapterRevision !== "string" || !adapterRevision || adapterRevision.length > 256) throw new DispatchGateError("InvalidAdapterRevision");
+  if (typeof body !== "string" || Buffer.byteLength(body, "utf8") > 10 * 1024 * 1024) throw new DispatchGateError("InvalidRequestBody");
+  return Object.freeze({ endpoint, method, adapterRevision, body, bodyDigest: createHash("sha256").update(Buffer.from(body, "utf8")).digest("hex"), bodyBytes: Buffer.byteLength(body, "utf8") });
+}
+
+function boundRequestBinding(result, request) {
+  if (!result.manifest.goalBinding || result.manifest.goalBinding.mode !== "verified") throw new DispatchGateError("VerifiedGoalBindingRequired");
+  const compile = buildBinding(result);
+  return freeze({
+    ...compile,
+    goalBinding: structuredClone(result.manifest.goalBinding),
+    endpoint: request.endpoint,
+    method: request.method,
+    adapterRevision: request.adapterRevision,
+    payloadDigest: request.bodyDigest,
+    payloadBytes: request.bodyBytes,
+  });
+}
+
+/**
+ * Create a single-use dispatcher for one sealed compile outcome and one exact UTF-8 request body.
+ * The caller must be a trusted adapter: this function cannot prove that the body is correctly
+ * derived from the compile result or control network paths outside the supplied transport.
+ */
+export function createBoundDispatcher(outcome, {
+  endpoint,
+  method = "POST",
+  adapterRevision,
+  body,
+  verify,
+  transport,
+  clock = () => Date.now(),
+  verificationTimeoutMs = 30000,
+  transmissionTimeoutMs = 60000,
+} = {}) {
+  if (!outcome || outcome.ok !== true || !isSealedCompileResult(outcome.result)) throw new DispatchGateError("UnsealedCompileResult");
+  if (typeof verify !== "function") throw new TypeError("verify is required");
+  if (typeof transport !== "function") throw new TypeError("transport is required");
+  if (typeof clock !== "function") throw new TypeError("clock must be a function");
+  for (const [name, value] of Object.entries({ verificationTimeoutMs, transmissionTimeoutMs })) {
+    if (!Number.isSafeInteger(value) || value <= 0 || value > 2147483647) throw new TypeError(`${name} must be a positive integer`);
+  }
+  const request = validateBoundRequest({ endpoint, method, adapterRevision, body });
+  const binding = boundRequestBinding(outcome.result, request);
+  let state = "pending";
+
+  return Object.freeze({
+    get state() { return state; },
+    get binding() { return binding; },
+    async dispatch(options = {}) {
+      if (state !== "pending") throw new DispatchGateError(state === "verifying" ? "AlreadyVerifying" : "AlreadyDispatched");
+      const { signal, deadlineAt } = options;
+      const deadline = parseDeadline(deadlineAt);
+      checkSignal(signal, deadline, clock);
+      state = "verifying";
+      const verificationController = new AbortController();
+      const verificationTimeoutAt = performance.now() + verificationTimeoutMs;
+      let verificationTimer;
+      let abortHandler;
+      try {
+        const verifyDelay = Math.min(verificationTimeoutMs, deadline - clock());
+        if (verifyDelay <= 0) throw new DispatchGateError("DeadlineExceeded");
+        const approved = await new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (fn, value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(verificationTimer);
+            signal?.removeEventListener("abort", abortHandler);
+            fn(value);
+            verificationController.abort();
+          };
+          abortHandler = () => finish(reject, new DispatchGateError("Cancelled"));
+          signal?.addEventListener("abort", abortHandler, { once: true });
+          verificationTimer = setTimeout(() => finish(reject, new DispatchGateError(deadline <= clock() ? "DeadlineExceeded" : "VerificationTimeout")), verifyDelay);
+          Promise.resolve().then(() => {
+            if (settled) return;
+            checkSignal(signal, deadline, clock);
+            if (performance.now() >= verificationTimeoutAt) throw new DispatchGateError("VerificationTimeout");
+            return verify(binding, Object.freeze({ result: outcome.result, body: request.body, signal: verificationController.signal, deadlineAt }));
+          }).then((value) => {
+            try {
+              checkSignal(signal, deadline, clock);
+              if (performance.now() >= verificationTimeoutAt) throw new DispatchGateError("VerificationTimeout");
+              finish(resolve, value);
+            }
+            catch (error) { finish(reject, error); }
+          }, (error) => finish(reject, error instanceof DispatchGateError ? error : new DispatchGateError("DispatchVerificationFailed")));
+        });
+        checkSignal(signal, deadline, clock);
+        if (performance.now() >= verificationTimeoutAt) throw new DispatchGateError("VerificationTimeout");
+        if (approved !== true) throw new DispatchGateError("DispatchVerificationDenied");
+      } catch (error) {
+        state = "terminal";
+        if (error instanceof DispatchGateError) throw error;
+        throw new DispatchGateError("DispatchVerificationFailed");
+      } finally {
+        clearTimeout(verificationTimer);
+        signal?.removeEventListener("abort", abortHandler);
+        if (!verificationController.signal.aborted) verificationController.abort();
+      }
+
+      // The transition occurs before calling the transport. From this point any interruption
+      // has an unknown delivery outcome; this API never retries automatically.
+      try { checkSignal(signal, deadline, clock); }
+      catch (error) { state = "terminal"; throw error; }
+      state = "transmitting";
+      const attemptRef = randomUUID();
+      const transportController = new AbortController();
+      const remaining = Math.min(transmissionTimeoutMs, deadline - clock());
+      if (remaining <= 0) {
+        state = "terminal";
+        throw new DispatchGateError("DeadlineExceeded");
+      }
+      let timer;
+      let onAbort;
+      let transportStarted = false;
+      let transportCompleted = false;
+      const transmissionTimeoutAt = performance.now() + transmissionTimeoutMs;
+      try {
+        const response = await new Promise((resolve, reject) => {
+          let settled = false;
+          const finish = (fn, value) => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            signal?.removeEventListener("abort", onAbort);
+            fn(value);
+            if (fn === reject) transportController.abort();
+          };
+          onAbort = () => finish(reject, new DispatchGateError("Cancelled"));
+          signal?.addEventListener("abort", onAbort, { once: true });
+          timer = setTimeout(() => finish(reject, new DispatchGateError(deadline <= clock() ? "DeadlineExceeded" : "TransmissionTimeout")), remaining);
+          Promise.resolve().then(() => {
+            if (settled) return;
+            checkSignal(signal, deadline, clock);
+            if (performance.now() >= transmissionTimeoutAt) throw new DispatchGateError("TransmissionTimeout");
+            transportStarted = true;
+            return transport(Object.freeze({
+              endpoint: request.endpoint,
+              method: request.method,
+              body: request.body,
+              payloadDigest: request.bodyDigest,
+              adapterRevision: request.adapterRevision,
+              signal: transportController.signal,
+              deadlineAt,
+            }));
+          }).then((value) => {
+            if (settled) return;
+            try {
+              checkSignal(signal, deadline, clock);
+              if (performance.now() >= transmissionTimeoutAt) throw new DispatchGateError("TransmissionTimeout");
+              finish(resolve, value);
+            } catch (error) { finish(reject, error); }
+          }, (error) => finish(reject, error instanceof DispatchGateError ? error : new DispatchGateError("TransmissionFailed")));
+        });
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        transportCompleted = true;
+        state = "terminal";
+        return Object.freeze({ status: "completed", attemptRef, binding, response });
+      } catch (error) {
+        clearTimeout(timer);
+        signal?.removeEventListener("abort", onAbort);
+        if (!transportStarted) {
+          state = "terminal";
+          throw error instanceof DispatchGateError ? error : new DispatchGateError("Cancelled");
+        }
+        state = "terminal";
+        return Object.freeze({ status: "unknown", attemptRef, binding, errorCode: error instanceof DispatchGateError ? error.code : "TransmissionFailed" });
+      } finally {
+        if (!transportCompleted && !transportController.signal.aborted) transportController.abort();
+      }
     },
   });
 }
