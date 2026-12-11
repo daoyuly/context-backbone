@@ -4,15 +4,15 @@
 
 本文是[动态上下文设计指南](context-design.md)的案例分析，重点展示会话日志、扩展状态和模型实际输入之间的关系。
 
-**Source files:**
+下列路径来自当时审阅的 pi 上游源码。本文保留其调用时序作为宿主案例；当前 SDK 的 Build 与 Dispatch 见[扩展契约](context-engineering-sdk/16-build-extension.md)和[派发边界](context-engineering-sdk/dispatch-runtime.md)。
 
-- [`examples/extensions/plan-mode/index.ts`](../examples/extensions/plan-mode/index.ts) — 模式开关、消息注入、`context` 过滤
-- [`examples/extensions/plan-mode/utils.ts`](../examples/extensions/plan-mode/utils.ts) — bash 白名单、`Plan:` 解析、`[DONE:n]`
-- [`src/core/agent-session.ts`](../src/core/agent-session.ts) — `prompt`、`sendCustomMessage`、`before_agent_start`
-- [`src/core/messages.ts`](../src/core/messages.ts) — `convertToLlm`
-- [`src/core/sdk.ts`](../src/core/sdk.ts) — `transformContext` 接到扩展的 `context` 事件
-- [`packages/agent/src/agent-loop.ts`](../../agent/src/agent-loop.ts) — 每次模型请求前的过滤与转换
-- [`packages/agent/src/agent.ts`](../../agent/src/agent.ts) — `_runLoop` 在进入循环时拷贝 `systemPrompt` 和 `tools`
+- `examples/extensions/plan-mode/index.ts` — 模式开关、消息注入、`context` 过滤
+- `examples/extensions/plan-mode/utils.ts` — bash 白名单、`Plan:` 解析、`[DONE:n]`
+- `src/core/agent-session.ts` — `prompt`、`sendCustomMessage`、`before_agent_start`
+- `src/core/messages.ts` — `convertToLlm`
+- `src/core/sdk.ts` — `transformContext` 接到扩展的 `context` 事件
+- `packages/agent/src/agent-loop.ts` — 每次模型请求前的过滤与转换
+- `packages/agent/src/agent.ts` — `_runLoop` 在进入循环时拷贝 `systemPrompt` 和 `tools`
 
 ## 一次 LLM 请求的固定管线
 

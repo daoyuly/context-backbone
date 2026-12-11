@@ -135,6 +135,7 @@ retrieve.before 的 query 可重写，但查询只能在原授权数据集合内
 interface HookRegistration {
   readonly id: string;
   readonly priority: number;
+  readonly after?: readonly string[]; // 同一阶段的前置 hook ID
   readonly timeoutMs: number;
   readonly failurePolicy?: "abort" | "ignore";
 }
@@ -162,7 +163,7 @@ interface PluginRegistry {
 
 hook id 在 Engine 配置内全局唯一，建议 `pluginId/hookName`。priority 为有界整数，timeoutMs 为正数；注册时省略失败策略即采用 abort，规范化配置记录最终策略。registry 在 setup 完成后冻结，迟到注册、重复 ID、未知核心事件、缺失依赖和环均为 ConfigurationError。热更新生成新配置版本和新 Engine 配置快照，不改变正在运行的钩子集合。
 
-插件依赖顺序确定 setup 顺序，继而确定同优先级钩子的注册顺序。可修改钩子按 priority 降序、同优先级注册序号升序串行调用；不按完成先后或对象属性枚举顺序排序。setup 失败不发布半配置，宿主决定资源清理，不能使用已经注册的一半钩子启动编译。
+每个阶段先按声明的依赖和宿主显式配置建立有向无环图。同一批已就绪 hook 按 priority 降序、稳定 ID 升序执行，依赖关系优先。对同一非交换字段的多个写入，需要显式先后关系或唯一写入方；仅凭排序不能取得覆盖权。缺失依赖、环或已知独占槽冲突在配置时拒绝；运行时才可判定的冲突使该次构建失败。setup 失败时丢弃整份待生效配置。
 
 ## 阶段控制、自定义阶段与冲突
 
@@ -178,7 +179,7 @@ replace 的 result 绑定具体阶段 schema：retrieve 使用 `readonly Retriev
 
 | 冲突 | 确定行为 |
 |---|---|
-| query 等允许覆盖的标量被多钩子改写 | 后一钩子基于已生效值修改；记录完整变更顺序 |
+| query 等允许覆盖的标量被多钩子改写 | 有显式依赖时按已验证值继续，否则拒绝冲突并记录写入方；交换注册顺序不能改变结果 |
 | 新增同 ID、同已验证来源绑定、同规范内容及全部安全/生命周期/必需约束 | 显式去重并记录重复观察，不能凭相同文本合并不同来源身份 |
 | 新增同 ID 但内容、来源绑定或约束不同 | StageFailed，不能 last-write-wins 或把两种来源身份合为一项 |
 | 删除不存在 ID、排序含未知 ID 或重复 ID | HookFailed，定位 hook 和动作 |
@@ -226,7 +227,7 @@ registry.on(retrieveBeforeContract, {
 
 | 场景 | 后续原型应采集的证据 |
 |---|---|
-| 两个不同优先级及两个同优先级钩子 | 顺序符合注册清单，后者看到已验证前者结果 |
+| 两个不同优先级及两个同优先级钩子 | 颠倒注册顺序仍得到相同视图或相同冲突；显式依赖者看到已验证结果 |
 | 批次前半合法、后半跨租户 | 整批未应用，安全失败不可 ignore |
 | 删除 required、伪造来源信封、OR 放宽检索条件 | 核心拒绝，账本/ACL 未改变 |
 | 自定义阶段绕过最终检查或在检查后改消息 | 配置或执行失败，没有成功半成品 |

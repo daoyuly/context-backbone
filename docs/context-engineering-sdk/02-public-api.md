@@ -2,6 +2,10 @@
 
 本页记录首个可运行切片对 [02 公共数据模型](02-data-model.md)、[03 端口](03-ports.md)和[09 安全](09-security-privacy.md)的实现范围。它不是对未实现能力的扩展承诺。
 
+## 适用层次
+
+本页对应 Context Engineering 的只读编译内核。目标工作集、补查和认知资源策略见[宏阶段](04-pipeline.md)。调用方可按[现行声明](../../src/core/index.d.ts)接入。
+
 ## 已实现
 
 - `createEngine` 绑定单个 scope 和 snapshot，并要求可信宿主提供 `verifyAccess`、`verifyModelTarget`、`authorizeItem`、`verifySnapshotBinding`、`requiredItemIds` 与正数安全余量。授权拒绝即失败；宿主必须确认来源、信任等级及匹配的指令授权等级。引擎创建时固定内存素材，后续写入不会改变该引擎的快照。`requiredItemIds` 是静态原型，尚不支持按 phase/step 计算义务。

@@ -10,3 +10,6 @@
 node examples/context-api.mjs
 node --test test/context.test.js
 ```
+## 目标外观与当前实现的差距
+
+使用现有外观时，资源策略只能通过已配置的候选选择、必需 ID 和计数能力影响文本构建。示例宿主负责把选中的轮次重建为原生工具协议组。显式修改/删除多种素材、动态 Skill、语义召回和完整成本账本属于[顶层 API 设计](15-context-api.md)。实际调用以[公开声明](../../src/context/index.d.ts)为准。

@@ -2,6 +2,10 @@
 
 本文设计一个可选的语义检索层，用于上下文候选召回、话题发现和记忆唤醒。它与 [17 长期记忆插件](17-long-term-memory.md) 和 [18 Context Planner](18-context-planner.md) 配套，并遵守 [03 基础设施端口](03-ports.md)、[04 编译管线](04-pipeline.md)、[06 预算与渲染](06-budget-rendering.md)、[08 恢复与缓存](08-recovery-cache.md)及 [09 安全与隐私](09-security-privacy.md) 的契约。本文为**待评审、待原型验证的设计**；LanceDB 仅作为候选适配器示例，未在本仓库接入。
 
+## 投影在四阶段中的位置
+
+LanceDB 或其他向量库只属于 Resolve 的派生候选来源。查询可以由资源策略根据当前工作集和证据缺口触发，返回引用、来源 revision 与索引 revision。Compose 决定是否保留相邻、同主题或推断依赖，Fit 与预算、输出预留竞争；核心随后回权威源 hydrate 并授权。索引命中不构成事实证明，也不能直接写入记忆或替换已确认状态。
+
 ## 当前本地 Reader 原型
 
 仓库已有 `src/semantic` 的只读内存 lexical Reader：它使用固定文本 token overlap 与稳定顺序，按完整 tenant/session/branch/task scope 过滤，支持授权回调、严格 UTC RFC 3339 时间、expiry/tombstone、固定 index revision、limit/字节上限、取消和 deadline；默认总搜索预算为 30 秒，Verifier 单次调用也有超时。它返回派生 projection 候选（包括 `searchText`），该字段仅为检索输入，不得直接渲染进 View；实际 Build 集成必须通过权威来源按 `recordRef`/`recordRevision` hydrate 正文并再次授权。逐候选授权目前为串行 O(N)，不代表生产后端策略；需要通过后端过滤或批量授权及性能证据解决。当前模块不写投影、不生成 embedding、不连接 LanceDB，也不证明召回质量或性能。
@@ -193,7 +197,7 @@ sequenceDiagram
 召回分为**产生候选**和**决定进入 View**两阶段。分数只在同一来源、通道与版本范围内解释；不同模型或来源的 cosine 距离、BM25 rank、recency 和人工重要度不直接相加，除非使用版本化的融合/rerank 策略校准。
 
 1. Host 固定可信 `scope`、`access`、`snapshotBinding`、policy/model/tool 配置、Build 截止时间和候选预算；可信策略建立必需项账本。
-2. Query planner（规则或 18 的可选 Planner）从当前任务和允许的对话状态形成一个或多个短查询；只选择已注册的 Reader/字段/有限检索档位。query 是不可信数据，不携带授权。
+2. 首版由可信 Policy 或规则形成一个或多个短查询；`context-plan/v1` 不负责查询规划。未来版本的 Query Planner 必须使用新的 schema 和能力声明，只选择已注册的 Reader/字段/有限检索档位。query 是不可信数据，不携带授权。
 3. Reader 使用从可信访问能力派生的强制分区及生命周期过滤，并可组合 vector、lexical/FTS 和固定字段约束，返回有界 `RetrievalCandidate`，带精确 `recordRef`、content/index revision、命中通道及诊断。
 4. Core/Source resolver 按 03 对每个返回引用重新绑定来源、重新授权并验证分支可见性及可解析性；真正 hydrate 正文时再次核对 lifecycle/content revision。越权/伪造来源是安全失败，不能当低分丢掉；可选的正常撤销/过期项按 04 的明示语义报告排除。
 5. Compose 执行话题稳定性、去重、依赖闭包、政策优先级和确定性 tie-breaker。保留 score decomposition 和 why-included/excluded，不让后端网络返回顺序决定最终次序。

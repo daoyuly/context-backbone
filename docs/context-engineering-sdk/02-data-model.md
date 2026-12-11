@@ -2,6 +2,12 @@
 
 对应原文第 5 节；依赖 [01 架构](01-architecture.md)。本文是详细设计提案，以下 TypeScript 用于评审契约，不代表已有包导出。全文统一约定见 [README](README.md)。本节是公共类型的权威定义；其他主题新增类型应引用本节，或明确标成局部投影。
 
+## 素材、计划与视图的绑定
+
+开发者管理的对象称为**素材**（兼容类型名 `ContextItem`）。消息、Skill 正文、记忆和证据均携带作用域、来源版本与生命周期；系统指令的权限、工具定义的可用范围另由宿主绑定。引用使用「来源标识、对象标识、该来源 revision」，跨来源证据允许有各自的 revision。
+
+构建时另记录两类关系：可信策略声明的保留义务可形成原子组，缺失会使 Build 失败；相邻、同主题、时间接近或模型推测的依赖携带来源与推断属性，参与可选预算。ContextPlan 引用本轮目录 ID。ContextView 封存本轮选择及来源，素材的更新、删除通过新快照影响后续构建。当前受限计划的声明见 [Context 类型](../../src/context/index.d.ts)。
+
 ## 目标与增补范围
 
 原文保留了内容、模型消息和报告的占位类型。本节将它们具体化，并补足成功结果的模型/工具绑定、可信访问上下文、快照一致性和运行错误。它不定义业务 TaskState 的字段，也不把供应商 SDK 类型引入 core。
@@ -140,7 +146,7 @@ interface ToolDefinition {
 
 **D-02-07：协议专属内容以带来源的不透明制品保真往返。** `OpaqueProtocolBlock` 是 assistant 有序内容数组中的一个块；其 payload 保存由已注册适配器定义的原始有序编码，包括适用的 thinking 内容和签名，`formatRevision` 固定编码及提取规则。工具调用自带的供应商签名或专有字段由该调用的 `protocolMetadata` 承载，不移动到另一调用；两者的 origin、source 和 payload 都纳入结果封存与摘要。inline 数据使用 base64 表达原始字节；reference 必须指向受控、不可变版本的同一字节。digest 对解析得到的原始字节计算，引用地址本身不是内容或完整性证明。
 
-这些类型是提案，不宣称 pi 当前已支持 redactedThinking 或任意未知块。已查证 [pi thinking 类型](../../../ai/src/types.ts)保存 thinkingSignature，[Anthropic 转换](../../../ai/src/providers/anthropic.ts)在有签名时回传 thinking 与签名；实际支持类型和格式由版本化适配器能力清单逐项声明。接入时由可信宿主记录响应来源、原始块顺序及关联消息，核心建立来源信封；插件自报 origin/source/digest 不构成可信证明。协议块按敏感内容处理，默认不进入遥测，不单独展示或复制到摘要，受原来源及宿主数据保留策略约束。
+这些类型是提案，不宣称 pi 当前已支持 redactedThinking 或任意未知块。已查证 pi thinking 类型保存 thinkingSignature，Anthropic 转换在有签名时回传 thinking 与签名；实际支持类型和格式由版本化适配器能力清单逐项声明。接入时由可信宿主记录响应来源、原始块顺序及关联消息，核心建立来源信封；插件自报 origin/source/digest 不构成可信证明。协议块按敏感内容处理，默认不进入遥测，不单独展示或复制到摘要，受原来源及宿主数据保留策略约束。
 
 读取 reference 时先通过本次授权能力解析固定版本，再核对原始字节摘要、来源、块顺序及所属消息；缺失、篡改、来源不符或不能保证协议闭包时拒绝该请求。摘要只用于检查保存内容一致性，不能证明供应商签名真实、响应确实来自该供应商或内容可信；核心不承诺可本地验证供应商签名，最终签名与格式接受由供应商决定。数据删除或引用不可重读时不能声称可重放。
 
@@ -294,6 +300,20 @@ interface Diagnostic {
   readonly plugin?: PluginRef;
 }
 
+// Target design. The current runtime does not yet emit this field.
+interface ResourceLedger {
+  readonly owner: "context" | "tenant" | "run";
+  readonly reservationId: string;
+  readonly inputTokens: number | "unknown";
+  readonly outputTokens: number | "unknown";
+  readonly auxiliaryTokens: number | "unknown";
+  readonly retrievalCalls: number;
+  readonly plannerCalls: number;
+  readonly reservedCost: number | "unknown";
+  readonly actualCost: number | "unknown";
+  readonly status: "reserved" | "settled" | "released" | "unknown";
+}
+
 interface BudgetReport {
   readonly inputTokens: number;
   readonly instructionTokens: number;
@@ -333,12 +353,15 @@ interface CompileResult {
   readonly model: ModelTarget;
   readonly provenance: readonly ProvenanceRecord[];
   readonly budget: BudgetReport;
+  readonly resourceLedger?: ResourceLedger;
   readonly diagnostics: readonly Diagnostic[];
   readonly snapshot: SnapshotRef;
   readonly reproducibility: "replayable" | "partial";
   readonly manifest: RunManifest;
 }
 ```
+
+`BudgetReport` 描述单次规范 View 的 Token 计数。`ResourceLedger` 描述 Planner、检索、压缩、Provider 和派发 attempt 的跨阶段资源生命周期。预算 owner、reservation、actual 和 unknown 状态必须由可信宿主或账本服务提供，不能由插件自报。
 
 **D-02-05：成功结果是完整、封存的规范请求包。** 原文 CompileResult 增加 tools、model 和 manifest，防止宿主发送另一份工具或模型配置而继续使用旧预算报告。system/developer 指令已经在 messages 中，不能再将原请求 systemInstructions 叠加发送。结果的 tool 定义可以是宿主授权后收窄的集合，实际集合必须参与计数和协议检查。
 

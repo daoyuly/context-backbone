@@ -4,6 +4,12 @@ ContextBackbone 是一个面向 Agent 的开源上下文工程 SDK，提供完�
 
 正式项目名为 **ContextBackbone**，仓库及包名采用 `context-backbone`。名称已确定；公共 API、包发布和生产能力仍处于设计与原型阶段。[文档导航](README.md)提供阅读路径，技术方案见[详细设计](context-engineering-sdk/README.md)。
 
+## 模型能力与本轮工作集
+
+**Context Harness = Context Engineering × 认知资源管理。** 前者维护带版本和来源的素材，并执行授权、预算和协议约束。后者依据当前目标、未完成的承诺与证据缺口分配输入、输出和额外计算。模型机制可以替换，例如把词法排序换成小模型提出的候选顺序。开发者仍围绕 Context 添加素材，为每次调用构建一个 View。 [整体架构评审](context-engineering-sdk/25-model-harness-architecture-review.md)
+
+例如工具返回一次退款报价，用户隔了几轮才确认。宿主声明仍活跃的工具事务，本轮保留必要的调用与结果；历史报价与确认的关联若只来自模型推测，则作为可选证据，并记录来源。成功与否看最终金额、工具参数及整轮成本。仅统计被裁掉多少历史，会漏掉这个用例最重要的错误。
+
 ## 核心价值
 
 **总体价值主张：** ContextBackbone 帮助 Agent 在每次模型调用前，构建适合当前任务的上下文，并让构建过程可调整、可解释、可验证。
@@ -26,7 +32,7 @@ const context = await ContextBackbone.local({ /* 模型与宿主所需配置 */ 
 await context.add(userMessage);
 while (true) {
   const view = await context.build();
-  const reply = await callModel(view);
+  const reply = await host.dispatchVerified(view);
   await context.add(reply);
   if (!reply.hasToolCalls) break;
 
@@ -45,7 +51,7 @@ while (true) {
 | 插件与端口 | 接入数据源、检索器、处理器、存储或自定义阶段，复用和组合能力 | 明确声明能力、输入输出及失败策略，新增内容仍需通过核心检查 |
 | 可选类继承 | 基于 SDK 提供的扩展基类复用通用实现，覆盖公开扩展点 | 继承不是使用或编写插件的前提，不暴露可绕过核心检查的内部状态 |
 
-简单入口、事件、插件和基类均为待设计和验证的公共体验，并非已交付 API；异常或结果联合的公共错误形式尚待决定。无论采用哪种扩展方式，最终授权、预算和消息协议检查都不可跳过。顶层体验见[Context API](context-engineering-sdk/15-context-api.md)，扩展范围见[Build 扩展契约](context-engineering-sdk/16-build-extension.md)。
+现有文本 Context 支持显式 add 和 build，详细签名见[已实现的 Context 外观](context-engineering-sdk/15-context-implementation.md)。多类型更新与删除、通用插件和可选基类属于目标 API。修改和删除按作用域核验预期版本，冲突须重新读取。发送前对旧 View 复核当前授权和版本适用性。 [顶层 API](context-engineering-sdk/15-context-api.md) · [Build 扩展契约](context-engineering-sdk/16-build-extension.md)
 
 ## 完整生命周期范式
 

@@ -2,13 +2,17 @@
 
 本文记录小模型为动态上下文构建提出计划、由确定性 Runtime 校验和执行的设计，以及首个原型切片。接口仍属实验性 API；真实 Planner Provider、出站数据策略、生产安全和效果**未实现或验证**。底层模型、授权、租户隔离、协议、预算和封存仍以 02、04、06、09、11 为准。
 
+## 与 Harness 的职责边界
+
+Planner 是模型机制的一种实现。它只能从 Resolve 产生的已授权目录提出 select/rank，不能声明系统指令、工具许可、强制组或输入输出上限。认知资源策略决定是否启用 Planner、为它提供多少候选和剩余计算预算。Compose 执行最多一次有界补查，Fit 和 Finalize 重新验证全部不变量。Planner 失败按预设回退并记录真实成本，不能把模型提议当成事实或权限。
+
 ## 原型实现范围
 
-当前原型实现 `context-plan/v1` 的纯数据 IR、SHA-256 输入/目录摘要绑定和 Runtime validator，并可通过 `Context` 的可选 Planner Capability 选择、排序本次已固定的内存消息素材。可信宿主可以为每次 Build 计算必需素材 ID；Validator 阻止计划移除这些项目，core 再校验它们最终进入结果。调用 Planner 前，Runtime 重新验证访问、模型目标、快照绑定和每个候选的来源/权限，并限制候选数与目录总字节数。Planner 只能处理已发现素材 ID；最终入选项仍由 core 重新做授权、来源、生命周期和预算校验。`propose` 在 Planner 调用故障时回退到本轮全部素材，`required` 失败关闭；非法计划、超限、授权/快照失败、输入取消和 deadline 不回退。
+当前原型实现 `context-plan/v1` 的纯数据 IR、SHA-256 输入/目录摘要绑定和 Runtime validator，并可通过 `Context` 的可选 Planner Capability 选择、排序本次已固定的内存消息素材。可信宿主可以为每次 Build 计算必需素材 ID；Validator 阻止计划移除这些项目，core 再校验它们最终进入结果。调用 Planner 前，Runtime 重新验证访问、模型目标、快照绑定和每个候选的来源/权限，并限制候选数与目录总字节数。Planner 的披露字段由 `plannerCandidateFields` 控制，默认只发送 `id/kind/role`，只有宿主明确加入 `content` 才发送正文。Planner 只能处理已发现素材 ID；最终入选项仍由 core 重新做授权、来源、生命周期和预算校验。`propose` 在明确分类为 `Unavailable` 的调用故障时回退到本轮全部素材，未知异常、非法计划、超限、授权/快照失败、输入取消和 deadline 不回退。
 
 Planner 宿主适配器需要在解析模型响应前限制原始响应字节；Runtime 在解析后的 IR 上限制动作数、引用数、ID 长度和序列化大小。
 
-该切片没有模型 Provider、检索、Skill/工具选择、可变 Hook、计划缓存或生产发送门禁。Context 仍沿用当前 goal 可信入口限制；本功能不会证明 goal 来源，也不会补足严格发送门禁。语义召回、LanceDB 可选适配器和每轮候选工作集的设计见 [19](19-semantic-projection-store.md)；Planner 只可提出有限的已注册 Retriever 操作，不能直接访问数据库或构造 ACL filter。API 示例见 [`examples/planner-api.mjs`](../../examples/planner-api.mjs)，运行测试和能力边界见实施台账。
+该切片没有模型 Provider、检索、Skill/工具选择、可变 Hook、计划缓存或生产发送门禁。Context 仍沿用当前 goal 可信入口限制；本功能不会证明 goal 来源，也不会补足严格发送门禁。语义召回、LanceDB 可选适配器和每轮候选工作集的设计见 [19](19-semantic-projection-store.md)。API 示例见 [`examples/planner-api.mjs`](../../examples/planner-api.mjs)，运行测试和能力边界见实施台账。
 
 ## 问题与判断
 
@@ -44,7 +48,7 @@ Planner 不替代 Build 阶段，也不需要成为所有请求的必经步骤�
 | 部件 | 负责 | 不负责 |
 |---|---|---|
 | Context Program | 声明上下文目标、素材与来源、能力引用、可信策略、固定约束和允许的动态决策点 | 取代宿主认证，或在编译时隐式写入业务状态 |
-| Planner | 将受限输入映射为符合当前 IR 版本的计划，例如选哪些已发现的 Skill、对哪些来源检索、使用哪个允许的检索档位 | 构造新权限、修改租户/身份、访问未列出的数据、直接拼装任意消息、执行任意代码或工具 |
+| Planner | 将受限输入映射为符合当前 v1 IR 的计划，选择和排序已发现候选 | 构造新权限、修改租户/身份、访问未列出的数据、规划 v1 未定义的检索/Skill/工具动作、直接拼装任意消息、执行任意代码或工具 |
 | Plan Validator | 校验 schema、版本、引用、能力范围、动作上限、政策不变量、输入绑定与结构完整性 | 信任 Planner 的自我声明，或把语义置信度当作授权证明 |
 | Context Runtime | 执行已验证计划、保留来源与变换链、执行 Resolve/Compose/Fit/Finalize、检查必需项、预算和协议并封存 View | 因 Planner 失败而放松强制约束，或把未经验证的计划变成可发送结果 |
 | Host | 提供可信 `access`、snapshot binding、模型/Planner 能力和调用门禁，负责最终模型调用与工具执行 | 将用户提供的 tenant 文本或计划字段当成可信访问能力 |
@@ -73,7 +77,7 @@ const program = defineContextProgram({
 const view = await context.build({ program, goal: userInput });
 ```
 
-以上是职责伪代码，不是现有 API。程序定义声明可用资源和权限边界，Build 固定本次输入后生成只读能力目录给 Planner。目录应使用不透明 ID 和必要描述，不能因为模型能看到名称就推定它可访问对应数据。Context 对消息和素材仍支持增、删、改；Planner 的一次性计划是编译输入或决策产物，不直接持有素材管理写权限。执行计划也不隐式修改长期记忆、Skill 激活状态、会话记录或宿主业务数据。
+以上是职责伪代码，不是现有 API。程序定义声明可用资源和权限边界，Build 固定本次输入后生成只读候选目录给 Planner。目录应使用不透明 ID 和必要描述，不能因为模型能看到名称就推定它可访问对应数据。Context 对消息和素材仍支持增、删、改；Planner 的一次性计划是编译输入或决策产物，不直接持有素材管理写权限。执行计划也不隐式修改长期记忆、Skill 激活状态、会话记录或宿主业务数据。
 
 ## ContextPlan IR
 
@@ -82,14 +86,15 @@ IR 是版本化数据契约，不是脚本。它描述“从本次已授权且�
 示意结构如下，字段和枚举待原型收敛：
 
 ```ts
-type PlannerProposal = {
+type PlannerProposalV1 = {
   decisions: Array<
-    | { kind: "select"; target: "skill" | "memoryScope" | "knowledgeSource" | "tool"; ids: string[] }
-    | { kind: "retrieve"; sourceId: string; query: string; limit: number; filterIds?: string[] }
+    | { kind: "select"; target: "candidate"; ids: string[] }
     | { kind: "rank"; candidateIds: string[]; order: string[] }
-    | { kind: "include" | "exclude"; candidateIds: string[]; reasonCode: string }
   >;
 };
+
+// retrieve, Skill/tool selection and include/exclude are reserved for a future
+// schema version. They are not accepted by context-plan/v1.
 
 type BoundContextPlan = {
   schemaVersion: "context-plan/v1";
@@ -102,18 +107,20 @@ type BoundContextPlan = {
     plannerProfileRevision: string;
     promptTemplateRevision: string;
   };
-  proposal: PlannerProposal;
+  proposal: PlannerProposalV1;
 };
 ```
 
-IR 不接收自报 `tenantId`、principal、ACL、access token、任意 SQL/vector filter、工具执行参数、完整系统提示词替换值或预算放宽字段。策略可允许 Planner 从本轮已授权工具目录中选择子集；选择只影响定义是否进入本次 View，不能新增、改写工具 schema、扩大授权或执行工具。若策略不启用动态工具选择，则 Context Program 声明的工具集合固定进入后续 Build。若检索需要过滤，Planner 只能从能力目录中引用允许的、不扩大授权的 filter ID；查询改写的内容仍作为不可信检索输入处理，检索结果重新执行来源、作用域、授权和生命周期门禁。自由文本 `reason` 可选且不参与权限或策略判断；更适合使用有限 `reasonCode`，防止把自然语言解释误认为证明。
+`context-plan/v1` 只接收本次 Resolve 已发现候选的 `select` 和 `rank`。首版检索查询、Skill 激活、工具子集和 include/exclude 不属于该 IR，避免“Planner 需要候选才能规划召回”的循环。首版补查由可信 Policy 在 Compose 发起，补查完成后生成新的候选目录并重新绑定计划。未来扩展必须使用新 schema 版本，不得复用 v1。
+
+IR 不接收自报 `tenantId`、principal、ACL、access token、任意 SQL/vector filter、工具执行参数、完整系统提示词替换值或预算放宽字段。v1 不表达 Skill、工具或检索选择。未来 schema 如果增加这些动作，仍只能从可信能力目录中收窄，不能新增、改写工具 schema、扩大授权或执行工具。查询改写的内容仍作为不可信检索输入处理，检索结果重新执行来源、作用域、授权和生命周期门禁。自由文本 `reason` 可选且不参与权限或策略判断；更适合使用有限 `reasonCode`，防止把自然语言解释误认为证明。
 
 IR 的每类操作需有 schema 上限：动作数量、数组长度、查询字节数、引用 ID 数、检索 limit、嵌套深度和序列化大小。重复或未知 ID、越界 limit、未知动作、旧 schema、不匹配的 digest、排序遗漏/重复、拒绝动作命中必需组、重复且冲突的指令均使计划验证失败或按显式可修复规则归一。校验不能静默扩大权限。
 
 ## 编译与验证顺序
 
 1. **固定运行输入**：宿主提供并验证 `scope`、可信 `access`、`snapshotBinding`、Build 请求、程序/策略/管线/插件版本、Planner 能力和 deadline。必须义务先由可信策略确定。
-2. **Resolve 能力目录**：只枚举本轮已授权、可用且可向 Planner 暴露的来源、Skill、策略允许动态选择的工具定义和候选标识。必要时先对资料做授权后、最小披露的候选发现。未授权项不能靠不暴露 ID 解决，Runtime 仍须执行正式授权门禁。
+2. **Resolve 候选目录**：只枚举本轮已授权、可用且可向 Planner 暴露的候选标识及策略允许的最小描述。必要时先对资料做授权后、最小披露的候选发现。未授权项不能靠不暴露 ID 解决，Runtime 仍须执行正式授权门禁。
 3. **生成计划**：Planner 只获取完成当前决策所需的最小输入，返回符合 IR 的结构化数据。不得将内部密钥、授权凭据或不相关租户内容作为提示上下文。Planner 出站需绑定宿主批准的模型、数据分类、区域、保留策略和费用/延迟限制。
 4. **验证计划**：核心验证版本和摘要绑定、Schema、目录引用、策略范围、必需义务、能力声明、所有限额及输入未过期。计划最多收窄可选集或选择能力目录允许的档位；不能放宽授权、扩大预算、改变目标模型、增加工具或扩大工具集合、降低必需性或修改可信系统/开发者指令。工具选择只可按策略从本轮已授权目录中选子集。
 5. **执行计划**：Runtime 按固定顺序解析被选来源、Skill 和允许的工具子集，所有候选重新通过 04 的 normalize/source/access/lifecycle 门禁。并发来源按声明顺序合并；Rank 和显式优先级使用稳定 tie-breaker，不能依网络返回顺序决定。
@@ -145,7 +152,7 @@ Plan Hook 的事件名与 schema 需纳入 05 的 Hook 注册、顺序、冲突�
 | `propose` | Planner 提议，验证后执行；不可用时走确定性基线 | 默认实验/推荐模式 |
 | `required` | Planner 必须成功并通过验证，否则 Build 失败 | 任务确实依赖语义路由、且调用方选择 fail-closed 时 |
 
-超时、限流、暂时性供应商故障、无法解析的模型输出，可按 `propose` 的预声明回退路线回到纯规则基线；回退须有界，不允许无限重试。非法越权计划一律拒绝并记为 `PlanRejected`，只有存在可信基线且安全门禁仍完整执行时才可转基线继续。必需来源/Skill 缺失、授权失败、跨租户绑定不匹配、快照冲突、必需义务不满足、硬预算超限、协议/最终验证失败以及总 deadline 失败不可静默降级。安全拒绝可以走确定性错误处理，不能把被拒计划当作空计划继续构建。
+Planner 状态分为 `Unavailable`、`Rejected` 和 `Denied`。超时、限流、暂时性供应商故障或无法解析的模型输出属于 `Unavailable`，在 `propose` 模式可以按预声明路线回退到确定性基线。Schema 非法、未知 ID、绑定漂移属于 `Rejected`。跨租户、权限撤销、快照冲突和必需义务不满足属于 `Denied`。`Rejected` 和 `Denied` 必须失败，不能通过存在基线而继续。必需来源/Skill 缺失、授权失败、跨租户绑定不匹配、快照冲突、必需义务不满足、硬预算超限、协议/最终验证失败以及总 deadline 失败不可静默降级。安全拒绝可以走确定性错误处理，不能把被拒计划当作空计划继续构建。
 
 Planner 结果不可重试为止于任意更宽松策略；每次重试消耗同一 run deadline 和总成本预算，attempt 数有限。相同请求的计划缓存只能绑定完整输入摘要、能力目录版本、策略/程序修订、Planner 与提示版本、数据租户作用域和授权语义。缓存命中仍需重新检查当前权限和生命周期；跨租户共享缓存默认禁止。
 

@@ -2,6 +2,12 @@
 
 对应原文第 5.3、6、7 节，依赖 [02 公共模型](02-data-model.md)、[03 端口](03-ports.md)和 [04 管线](04-pipeline.md)。本文为详细设计提案；算法、能力表和默认策略尚未实现验证。引用的 pi 能力仅为源码静态事实。
 
+## 一个 Build 的资源账本
+
+可信配置给出输入上限、输出预留、检索及辅助模型的次数、费用上限与总截止时间。每轮可以收窄限制。Fit 先核算固定协议与模型配置，以及所有当前强制组；在剩余额度内比较可选组的新增证据与成本。两个相邻片段或同一实体的多个记忆只有在可信策略声明依赖时才需要成组保留。
+
+补查、压缩和回退共用同一 `ResourceLedger`。调用前按已知上界预留，完成后按实际用量结算；硬费用上限下无法预留的可选调用应跳过并记录原因。账本绑定 owner、reservationId 和 attemptRef，分别记录 reserved、actual、released 与 unknown。Provider 没有返回 usage 或发送结果未知时，费用必须保持 `unknown`，不能按零结算或自动重试。发送前在实际的 provider payload 上复核，跨策略比较同时报告输出、失败和辅助调用开销。 [评估口径](22-public-benchmark-evaluation.md)
+
 ## 目标与边界
 
 预算阶段选择能容纳的候选组，渲染阶段生成完整规范消息，最终校验核对授权、必需项、整体计数及目标协议。成功的含义是该规范请求满足所声明的计数模型；供应商转换可能改变请求，宿主仍须在对应发送边界复核。
@@ -180,10 +186,10 @@ SDK 结果固定 messages/tools/model，宿主必须使用这一包生成目标�
 
 | 源码位置 | 已有事实 | 本设计不可据此推导的能力 |
 |---|---|---|
-| [ai types](../../../ai/src/types.ts) 的 Message、Context（192、202 行） | Message 为 user/assistant/toolResult，systemPrompt 独立 | 不原生等同本 SDK 的 system/developer/data 规范联合 |
-| [compaction](../../src/core/compaction/compaction.ts) 的 estimateTokens（225 行） | 按字符/4估算消息；user 图片未计，toolResult 图片采用固定估算 | 不是包含 system/tools/封装的通用精确请求计数器 |
-| [transform-messages](../../../ai/src/providers/transform-messages.ts)（93–166 行） | 在部分历史缺失结果位置补 isError 占位，跨模型改 ID/thinking | 不验证所有孤立/重复结果，末尾 pending 不一定补齐，不能替代 SDK 验证器 |
-| [Anthropic 参数构建](../../../ai/src/providers/anthropic.ts)（574–613 行） | 输出参数有默认值，OAuth 可增加身份 system，工具经转换 | 编译输出与最终发送参数不天然相同 |
+| ai types 的 Message、Context（192、202 行） | Message 为 user/assistant/toolResult，systemPrompt 独立 | 不原生等同本 SDK 的 system/developer/data 规范联合 |
+| compaction 的 estimateTokens（225 行） | 按字符/4估算消息；user 图片未计，toolResult 图片采用固定估算 | 不是包含 system/tools/封装的通用精确请求计数器 |
+| transform-messages（93–166 行） | 在部分历史缺失结果位置补 isError 占位，跨模型改 ID/thinking | 不验证所有孤立/重复结果，末尾 pending 不一定补齐，不能替代 SDK 验证器 |
+| Anthropic 参数构建（574–613 行） | 输出参数有默认值，OAuth 可增加身份 system，工具经转换 | 编译输出与最终发送参数不天然相同 |
 
 上表只证明当前仓库存在这些代码路径，未运行其行为实验。合成的 “No result provided” 不是工具实际执行记录；其 `Date.now()` 时间也不能作为逐字节确定性重放的依据。pi 集成中的可靠阻断与三层观测由 [11](11-pi-integration.md)展开。
 

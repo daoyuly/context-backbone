@@ -1,6 +1,19 @@
 # 15 顶层 Context API、素材与生命周期
 
-本文是基于现有 [01 架构](01-architecture.md)、[02 公共数据模型](02-data-model.md)、[03 端口](03-ports.md)和 [08 恢复](08-recovery-cache.md)提出的顶层体验设计，供评审。所有名称、类型、默认值及代码均为**未实现、未验证的提案**，不改变 02 的权威底层契约，也不承诺已有包导出。Build 宏阶段与扩展协议的细节参见后续专题；本文件只规定顶层所需边界。小模型提出受约束上下文计划的专题见 [18 Context Planner](18-context-planner.md)，不改变 Context 的素材管理职责。
+本文是基于现有 [01 架构](01-architecture.md)、[02 公共数据模型](02-data-model.md)、[03 端口](03-ports.md)和 [08 恢复](08-recovery-cache.md)提出的顶层体验设计，供评审。下文的高层 API 和多素材管理示例为**目标设计**；已落地的文本子集另有明确声明，不改变 02 的权威底层契约，也不承诺已有包导出。Build 宏阶段与扩展协议的细节参见后续专题；本文件只规定顶层所需边界。小模型提出受约束上下文计划的专题见 [18 Context Planner](18-context-planner.md)，不改变 Context 的素材管理职责。
+
+## 今天可以接入的文本路径
+
+宿主先用可信身份、模型、计数器、快照与授权能力创建 `createContext(config)`。已有调用如下；其中 `goalEnvelope` 由宿主验证来源，`dispatch` 表示应用已绑定的发送适配器。
+
+```ts
+await context.add({ role: "user", content: input }, { expectedRevision: context.revision });
+const built = await context.build({ goal: goalEnvelope });
+if (!built.ok) throw new Error(built.error.code);
+await dispatch(built.result);
+```
+
+当前 add 接受 user/assistant 文本。工具协议、模型调用及业务循环由宿主处理。下文的 update/remove 是按作用域的条件写目标：验证当前主体和期望版本，提交新版本后使派生索引与工作集失效；旧 View 在发送前复核当前授权和版本适用性。 [现行声明](../../src/context/index.d.ts) · [可运行 Agent](../../examples/vertical-slice/README.md)
 
 ## 目标与基本概念
 
@@ -14,7 +27,7 @@
 | `Build` | 固定本次输入后解析、选择、处理、预算、渲染和校验素材的过程 |
 | `View` | 成功构建后封存的一次模型请求视图，绑定消息、工具、模型配置、来源和报告 |
 
-素材声明不是最终模型消息：一个 Skill 可解析为多条指令和资源；记忆来源可返回多条记忆或空结果；多条消息可在显式启用处理时生成摘要。`Material` 是顶层管理概念，现有 `ContextItem` 暂作为 02 的底层候选模型；两者如何映射须经具体类型和来源门禁设计，不能直接改名等同。`Context` 是公开外观，不是 01 中每次运行的内部 Context Manager，也不要求接管宿主已有会话数据库。
+素材声明不是最终模型消息：一个 Skill 可解析为多条非可信说明和资源引用；记忆来源可返回多条记忆或空结果；多条消息可在显式启用处理时生成摘要。`Material` 是顶层管理概念，现有 `ContextItem` 暂作为 02 的底层候选模型；两者如何映射须经具体类型和来源门禁设计，不能直接改名等同。`Context` 是公开外观，不是 01 中每次运行的内部 Context Manager，也不要求接管宿主已有会话数据库。
 
 ## 渐进式接入
 

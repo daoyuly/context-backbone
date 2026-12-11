@@ -4,6 +4,10 @@
 
 对应原文第 9、12 节，依赖 [02 公共模型](02-data-model.md)、[04 管线](04-pipeline.md)、[05 插件](05-plugins-hooks.md)、[06 预算](06-budget-rendering.md)、[08 恢复](08-recovery-cache.md)、[09 安全](09-security-privacy.md)和 [10 观测](10-observability.md)。本文区分历史源码查证与集成提案；尚未编写集成代码、运行原型或验证模型调用阻断。
 
+## 接入 Harness 的最小宿主责任
+
+把当前请求目标绑定到真实 turn 与分支，再调用 Build。pi 消息变换、独立 system 字段、工具 schema 和 provider 默认参数都可能改变最终输入。宿主须在能够阻止传输的位置比对映射后的请求、重新授权并校验计数；同一请求记录 Build、provider 入口与 transport 的次数。若传输开始后失去回执，记录送达未知，交由宿主对账。GLM 示例展示这条链路的一种接线方式，pi 的实际支持范围须按版本实测。 [派发契约](dispatch-runtime.md)
+
 ## 目标、范围与集成等级
 
 集成应从当前分支恢复业务状态，使用 SDK 生成模型视图，并在 SDK 失败时拒绝对应目标请求。拒绝不应退回原消息继续调用，也不应让 Agent 永久等待。工具执行、真实权限及文件/网络隔离继续由宿主管理。
@@ -25,14 +29,14 @@
 
 | 位置 | 当前实现事实 | 设计影响 |
 |---|---|---|
-| [runner.emitContext](../../src/core/extensions/runner.ts)，675、691、704 行 | 克隆初始消息，串行调用处理器，catch 后 emitError 并继续，最终返回当前数组 | 处理器 throw 不能保证停止请求；先原地修改再 throw 也不能假定数组未变 |
-| [runner.emit](../../src/core/extensions/runner.ts)，539–570 行 | 生命周期处理器异常同样被捕获 | 恢复失败不能只靠抛异常阻止后续执行 |
-| [CreateAgentSessionOptions](../../src/core/sdk.ts)，41–72 行 | 高层选项没有 transformContext、convertToLlm、streamFn 注入字段 | 不能写成已有 `createAgentSession({ streamFn })` API |
-| [AgentOptions](../../../agent/src/agent.ts)，35–63 行 | 低层 Agent 支持上述三个选项 | 可作为受控集成入口，但需自行处理会话、扩展及错误契约 |
-| [Agent.streamFn](../../../agent/src/agent.ts)，117、132 行；[AgentSession](../../src/core/agent-session.ts)，214–215 行 | streamFn 为 public 可变字段；session 暴露 agent、sessionManager 的 readonly 引用 | 会话建立后包装字段在形状上可行；可靠生命周期组合仍是集成提案 |
-| [sdk 转换](../../src/core/sdk.ts)，249、287、294–300 行 | 高层创建 Agent，调用 emitContext，再通过 convertToLlm；blockImages 设置可动态替换图片 | SDK 需纳入实际转换和设置版本，不能只比较 context 数组 |
-| [agent-loop](../../../agent/src/agent-loop.ts)，213、218、221、233 行 | transformContext → convertToLlm → 组装 Context → streamFn | streamFn 拿到转换后的 systemPrompt/messages/tools，不是原始 AgentMessage |
-| [StreamOptions](../../../ai/src/types.ts)，82 行 | onPayload 为同步 `(payload: unknown) => void` | 不能假定框架等待异步计数或把它泛化为可靠阻断协议 |
+| runner.emitContext，675、691、704 行 | 克隆初始消息，串行调用处理器，catch 后 emitError 并继续，最终返回当前数组 | 处理器 throw 不能保证停止请求；先原地修改再 throw 也不能假定数组未变 |
+| runner.emit，539–570 行 | 生命周期处理器异常同样被捕获 | 恢复失败不能只靠抛异常阻止后续执行 |
+| CreateAgentSessionOptions，41–72 行 | 高层选项没有 transformContext、convertToLlm、streamFn 注入字段 | 不能写成已有 `createAgentSession({ streamFn })` API |
+| AgentOptions，35–63 行 | 低层 Agent 支持上述三个选项 | 可作为受控集成入口，但需自行处理会话、扩展及错误契约 |
+| Agent.streamFn，117、132 行；AgentSession，214–215 行 | streamFn 为 public 可变字段；session 暴露 agent、sessionManager 的 readonly 引用 | 会话建立后包装字段在形状上可行；可靠生命周期组合仍是集成提案 |
+| sdk 转换，249、287、294–300 行 | 高层创建 Agent，调用 emitContext，再通过 convertToLlm；blockImages 设置可动态替换图片 | SDK 需纳入实际转换和设置版本，不能只比较 context 数组 |
+| agent-loop，213、218、221、233 行 | transformContext → convertToLlm → 组装 Context → streamFn | streamFn 拿到转换后的 systemPrompt/messages/tools，不是原始 AgentMessage |
+| StreamOptions，82 行 | onPayload 为同步 `(payload: unknown) => void` | 不能假定框架等待异步计数或把它泛化为可靠阻断协议 |
 
 高层 SDK 的 transformContext 包装在 296 行只接收 messages，没有继续传递底层提供的 AbortSignal。集成自己的编译/恢复任务需使用宿主控制器和 streamFn 调用 signal；不能声称 context 处理器已经自然获得完整取消传播。
 
@@ -67,9 +71,9 @@ sequenceDiagram
 | pi LLM Context | 独立 systemPrompt、user/assistant/toolResult 消息及工具定义；记录转换版本与段级关系 | 已把 custom/bash/摘要变成 user 文本，不能无损反推原事件与业务状态 |
 | provider 参数 | 供应商构建完成的请求参数及其后续封装说明 | 参数已构建不证明网络已发送或服务已收到 |
 
-[messages.convertToLlm](../../src/core/messages.ts) 的 148–194 行把 bash、自定义消息、分支摘要及压缩摘要转换为 user 消息。SDK 的 source/trust/生命周期仍需单独的可信来源记录，不能从 user 角色恢复这些语义。
+messages.convertToLlm 的 148–194 行把 bash、自定义消息、分支摘要及压缩摘要转换为 user 消息。SDK 的 source/trust/生命周期仍需单独的可信来源记录，不能从 user 角色恢复这些语义。
 
-[OpenAI Completions](../../../ai/src/providers/openai-completions.ts) 的 107–109 行、[OpenAI Responses](../../../ai/src/providers/openai-responses.ts) 的 92–97 行、[Anthropic](../../../ai/src/providers/anthropic.ts) 的 238–240 行均在构建参数后调用 onPayload，随后调用供应商 SDK；Anthropic 后续还有对象展开。它们能定位准备发送的参数，不能等同完整网络字节或服务接收证据。
+OpenAI Completions 的 107–109 行、OpenAI Responses 的 92–97 行、Anthropic 的 238–240 行均在构建参数后调用 onPayload，随后调用供应商 SDK；Anthropic 后续还有对象展开。它们能定位准备发送的参数，不能等同完整网络字节或服务接收证据。
 
 ## 宿主组成与兼容策略
 
@@ -152,11 +156,11 @@ PiCallRecord 仅描述编译资格，发送侧另外维护派发记录；不能�
 
 ## 拒绝时的正常错误收尾
 
-**D-11-04：拒绝应返回完成协议的错误流，不能只 throw。** [agent-loop](../../../agent/src/agent-loop.ts) 的 37–52、81–89 行以异步 IIFE 运行循环，未在该 IIFE 附加 catch；141 行直接等待 streamAssistantResponse。静态上不能把 transformContext/streamFn 的 reject 当作已验证的正常收尾路径，存在未处理拒绝或事件流不结束的风险。
+**D-11-04：拒绝应返回完成协议的错误流，不能只 throw。** agent-loop 的 37–52、81–89 行以异步 IIFE 运行循环，未在该 IIFE 附加 catch；141 行直接等待 streamAssistantResponse。静态上不能把 transformContext/streamFn 的 reject 当作已验证的正常收尾路径，存在未处理拒绝或事件流不结束的风险。
 
-[Agent](../../../agent/src/agent.ts) 的 450–550 行虽有外层 try/catch/finally，但它消费的是返回的事件流；不能据此认定内部 IIFE 的拒绝一定传播到外层 catch。本次未执行悬挂实验，风险仍需原型验证。
+Agent 的 450–550 行虽有外层 try/catch/finally，但它消费的是返回的事件流；不能据此认定内部 IIFE 的拒绝一定传播到外层 catch。本次未执行悬挂实验，风险仍需原型验证。
 
-[AssistantMessageEventStream](../../../ai/src/utils/event-stream.ts) 的 68–86 行已有 error/done 终态及工厂；[消息事件类型](../../../ai/src/types.ts) 的 208–220 行定义 error 事件携带 AssistantMessage。[agent-loop](../../../agent/src/agent-loop.ts) 的 271–288 行消费该终态，144–148 行在 error/aborted 时产生 turn_end、agent_end 并结束循环。
+AssistantMessageEventStream 的 68–86 行已有 error/done 终态及工厂；消息事件类型 的 208–220 行定义 error 事件携带 AssistantMessage。agent-loop 的 271–288 行消费该终态，144–148 行在 error/aborted 时产生 turn_end、agent_end 并结束循环。
 
 门禁拒绝的适配器应返回一个有效 AssistantMessageEventStream，构造无工具调用的 assistant 错误消息，push 一次 error 终态并结束流；result() 和异步迭代都必须完成。普通拒绝使用 stopReason=error，真实取消使用 aborted；具体开始事件是否需要发送以该事件协议和消费路径为准，不伪造模型文本或工具成功结果。
 
@@ -166,13 +170,13 @@ PiCallRecord 仅描述编译资格，发送侧另外维护派发记录；不能�
 
 ## 重试、压缩与其他模型出站
 
-[AgentSession._isRetryableError](../../src/core/agent-session.ts) 的 2083–2094 行按 errorMessage 的正则识别重试，2165 行重新调用 agent.continue。安全拒绝不能把包含 `connection error`、`500`、`rate limit` 等词的底层错误直接放入该字段，也不能把 SDK 的 `retryable` 当成目标模型重试许可。
+AgentSession._isRetryableError 的 2083–2094 行按 errorMessage 的正则识别重试，2165 行重新调用 agent.continue。安全拒绝不能把包含 `connection error`、`500`、`rate limit` 等词的底层错误直接放入该字段，也不能把 SDK 的 `retryable` 当成目标模型重试许可。
 
 首个受控原型显式关闭自动重试并记录设置；现有 `setAutoRetryEnabled` 位于 2205 行。后续需要重试时，宿主应以结构化错误分类决定，不为一轮临时修改共享设置来竞态绕过分类。每次重试仍重新进入 gate、固定新 attempt，并检查撤权和导航代次。
 
 门禁本地预算拒绝不应匹配 provider 的上下文超限文案，否则可能意外触发压缩。初始原型还应禁用自动压缩，并限制会主动生成摘要的导航路径；`setAutoCompactionEnabled` 位于 1758 行。这些是原型运行配置要求，本次没有修改用户设置。
 
-[generateSummary](../../src/core/compaction/compaction.ts) 的 557 行、同文件 795 行的 turn 前缀摘要，以及 [generateBranchSummary](../../src/core/compaction/branch-summarization.ts) 的 321 行直接调用 completeSimple，未经过该目标 Agent 的 streamFn。插件还可能直连模型。因此“拒绝时零调用”必须注明统计的是**该目标请求的下游 provider 调用**；要约束全部模型出站，宿主须另外统一摘要能力/传输后端或禁止这些入口，分别记账并验收。
+generateSummary 的 557 行、同文件 795 行的 turn 前缀摘要，以及 generateBranchSummary 的 321 行直接调用 completeSimple，未经过该目标 Agent 的 streamFn。插件还可能直连模型。因此“拒绝时零调用”必须注明统计的是**该目标请求的下游 provider 调用**；要约束全部模型出站，宿主须另外统一摘要能力/传输后端或禁止这些入口，分别记账并验收。
 
 ## provider 最终参数门禁的剩余缺口
 
@@ -192,14 +196,14 @@ PiCallRecord 仅描述编译资格，发送侧另外维护派发记录；不能�
 
 | 事件/操作 | 当前源码时序 | 恢复要求 |
 |---|---|---|
-| session_start | [bindExtensions](../../src/core/agent-session.ts) 1767–1784 行触发；不是所有创建方式都自动执行一次 | 宿主初始化显式执行；处理幂等，不重复追加状态 |
+| session_start | bindExtensions 1767–1784 行触发；不是所有创建方式都自动执行一次 | 宿主初始化显式执行；处理幂等，不重复追加状态 |
 | reload | 同文件 2058–2071 行重建运行器，在存在 bindings 时再发 session_start | 清除旧运行和版本缓存，不能依赖事件必定到达；包装安装检查幂等 |
 | session_switch / resume | 2348 行载入新 manager，2356 行发事件，2365 行才 replaceMessages，之后还恢复模型 | 读 manager，不读仍可能旧的 agent.messages；待宿主操作整体完成后编译并核对最终模型 |
 | session_switch / new | 1153–1180 行 abort/reset、新 session、可选 setup 后发事件 | 不继承旧 task 的运行许可，按新目标选择初始权威状态 |
 | session_fork | 2443–2464 行以选中 user 的 parent 建立新会话，发事件后按配置 replaceMessages | 选中 user 内容用于编辑重发，不在继承路径中；处理首条 user 的空路径和 skipConversationRestore |
 | session_tree | 2621–2658 行移动 leaf/可能加摘要与标签，replaceMessages 后发事件 | 使用事件实际 newLeafId/current manager，不能直接把 UI 选中项当最终 leaf |
 
-SessionManager 的 [appendCustomEntry](../../src/core/session-manager.ts) 886–897 行把状态条目挂到当前 leaf 并推进 leaf；扩展 appendEntry 在 [AgentSession](../../src/core/agent-session.ts) 1911 行绑定到它。故 leaf 是变化的位置，不能直接当逻辑 branchId。`branch()` 在 1111 行只移动 leaf，不删除旧条目；createBranchedSession 在 1156 行复制目标祖先路径并于 1166 行生成新 sessionId，标签还可能改变最终 leaf。
+SessionManager 的 appendCustomEntry 886–897 行把状态条目挂到当前 leaf 并推进 leaf；扩展 appendEntry 在 AgentSession 1911 行绑定到它。故 leaf 是变化的位置，不能直接当逻辑 branchId。`branch()` 在 1111 行只移动 leaf，不删除旧条目；createBranchedSession 在 1156 行复制目标祖先路径并于 1166 行生成新 sessionId，标签还可能改变最终 leaf。
 
 | pi 数据 | SDK 映射提案与限制 |
 |---|---|
@@ -209,9 +213,9 @@ SessionManager 的 [appendCustomEntry](../../src/core/session-manager.ts) 886–
 | 自定义状态 entry | 携带显式 schema/业务状态版本；原始 entry 身份作为来源，不自动等于事件应用游标 |
 | policy/authorization/config 版本 | 由宿主可信配置管理，不从聊天摘要或文件修改时间猜测 |
 
-恢复先验证目标 leaf 存在及完整祖先链，再调用 [getBranch](../../src/core/session-manager.ts)（1021 行）获取该路径。按顺序扫描获准 customType，验证 schema 和来源，取得该路径有效的权威状态，或按 08 的 appliedEventCursor/reducer 重建派生状态；不能扫描整个 getEntries 后取最后一个自定义条目。
+恢复先验证目标 leaf 存在及完整祖先链，再调用 getBranch（1021 行）获取该路径。按顺序扫描获准 customType，验证 schema 和来源，取得该路径有效的权威状态，或按 08 的 appliedEventCursor/reducer 重建派生状态；不能扫描整个 getEntries 后取最后一个自定义条目。
 
-custom entry 在 [类型说明](../../src/core/session-manager.ts) 86–99 行明确不参与 LLM 上下文；buildSessionContext 的 307–414 行解析路径上的模型、压缩和消息，不是业务 TaskState reducer。压缩 firstKeptEntryId 不代替业务已应用游标，摘要也不能复活失效状态或证明步骤完成。
+custom entry 在 类型说明 86–99 行明确不参与 LLM 上下文；buildSessionContext 的 307–414 行解析路径上的模型、压缩和消息，不是业务 TaskState reducer。压缩 firstKeptEntryId 不代替业务已应用游标，摘要也不能复活失效状态或证明步骤完成。
 
 buildSessionContext 在 322 行对显式 null 返回空上下文，但 329–331 行在找不到非空 leaf 时会回退到最后一条 entry；getBranch 的未知起点也可能返回空路径。适配器须先区分合法空 root、缺失位置与真实空历史，未知目标直接 SnapshotUnavailable，禁止利用这些便利回退模拟精确版本读取。
 

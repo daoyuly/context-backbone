@@ -1,10 +1,18 @@
 # ContextBackbone 详细设计
 
+顶层理念采用「模型机制 + Context Engineering + 认知资源管理」，其中「Context Harness = Context Engineering × 认知资源管理」。职责、实现证据和投资顺序见[模型机制与 Context Harness 整体评审](25-model-harness-architecture-review.md)。
+
 本文档集细化[原设计提案](../context-engineering-sdk-design.md)，背景见[动态上下文设计指南](../context-design.md)，全局入口见[文档导航](../README.md)。新增接口、默认策略和包结构均为**设计提案**；示例和探索性切片不代表 SDK 已交付。历史 pi 源码查证对应的工作区与版本需重新确认，不能作为当前支持保证。
 
 后续编码的分层工作循环和实施状态分别见 [IMPLEMENTATION-LOOP.md](IMPLEMENTATION-LOOP.md) 与 [IMPLEMENTATION-STATUS.md](IMPLEMENTATION-STATUS.md)。
 
 当前实现的接入体验、能力边界与 Go / No-Go 判断见[实现可用性评估](21-implementation-usability-review.md)；该评估基于静态审阅，未在本轮运行测试或模型调用。
+
+裁切、记忆、检索、工具调用及工作流的五套对比方案见[公开 Benchmark 对比评估](22-public-benchmark-evaluation.md)。
+
+LongBench 首轮下降分析与分阶段优化见[LongBench 下降原因与优化设计](23-longbench-optimization.md)。
+
+跨评测策略与共用编排契约见[跨任务的上下文编排](24-generalizable-orchestration.md)。
 
 首个 L0/L1 公共 API 与只读内存编译切片见 [02-public-api.md](02-public-api.md)，运行示例见 [`examples/api.mjs`](../../examples/api.mjs)；示例只编译，不调用模型或工具。
 
@@ -27,6 +35,7 @@
 | `npm run example:state` | 内存状态精确读取及条件保存 |
 | `npm run example:observability` | 最小编译完成事件投影 |
 | `npm run example:integration` | 内存事件、固定快照及编译的受限集成 |
+| `npm run example:planner` | 固定候选目录上的受限计划 |
 | `npm run example:semantic` | 固定快照上的只读语义候选 Reader 原型 |
 | `npm run example:dispatch` | 本地一次性 receipt 与派发状态机原型 |
 
@@ -60,10 +69,15 @@
 | 18 | [受约束的 Context Planner 与编译式上下文构建](18-context-planner.md) | 动态上下文计划与小模型提案 | 02、04、05、06、09、10、12、13、15、16 |
 | 19 | [语义投影、召回索引与话题工作集](19-semantic-projection-store.md) | 可选向量索引、记忆唤醒、话题信号与短期候选集；本地只读 Reader 原型见文档实现状态 | 02、03、04、06、08、09、10、12、13、17、18 |
 | 20 | [互操作上下文与受控导入导出](20-interoperable-context.md) | 跨 Agent 的可移植素材、格式适配、可见性与私有状态边界 | 02、09、10、14、15、16、17、18、19 |
+| 21 | [实现可用性评估](21-implementation-usability-review.md) | 特定时点评审与接入差距 | 11、12、15、18 |
+| 22 | [五套公开评估方案](22-public-benchmark-evaluation.md) | 质量、成本与开发者接入对照 | 13、21 |
+| 23 | [LongBench 下降与优化](23-longbench-optimization.md) | 长文档选段、证据与预算 | 06、18、22 |
+| 24 | [跨任务编排](24-generalizable-orchestration.md) | 软关联、补查及迁移实测 | 16、22、23 |
+| 25 | [模型机制与 Context Harness](25-model-harness-architecture-review.md) | 顶层职责、取舍与投入顺序 | 15–24 |
 
 原文章节主归属：1–4 → 01；5 → 02；6 → 03；7 → 04/06/07；8 → 05；9 → 01/04/11；10 → 08；11 → 09；12 → 11/12；13 → 10/12；14 → 13；15 → 14。交叉引用用于细化，不改变原文约束。
 
-15–20 是后续产品与架构讨论形成的补充设计；Context/Planner、语义 Reader 和模拟 dispatch 状态机已有受限本地原型，互操作上下文目前仅为变更登记，完整 Build、长期记忆、真实 Planner Provider、语义检索适配器、导入导出适配器和生产发送门禁尚未交付。不自动替换 01–14 的底层契约。存在不同选择时以各文档标记的待决事项为准，需经评审后统一。
+15–20 定义面向开发者的生命周期，21–25 给出实现评审、实验与架构决策。宏阶段、权限和软硬约束以 16、24、25 的现行设计为准。运行签名以仓库公开声明为准。当前有文本 Context、受限 Planner、进程内 Reader 和示例级可信目标与绑定发送链路。长期记忆、外部模型 Planner、通用插件、LanceDB 适配与互操作仍待实现或验证。
 
 ## 全文约定
 
@@ -74,7 +88,7 @@
 3. `scope`、宿主提供的访问主体与授权范围、快照、编译开始时间、模型配置和管线配置共同固定一次运行。`tenantId` 缺省只允许显式单租户配置；多租户缺失租户必须拒绝。`phase` / `step` 与项的 `phaseId` / `stepId` 按同一个宿主标识空间匹配。
 4. `authority` 表示指令权限，`trust` 表示内容处理方式，`source` 表示来源。来源可追踪不等于事实真实；数据不能因摘要、渲染或插件调整获得更高指令权限。最终授权、预算和消息协议检查不可跳过，最终校验后的钩子只能追加受控诊断和非安全元数据。
 5. `CompileResult.messages` 是 SDK 的规范消息视图，包含其表达的系统/开发者指令；供应商需要独立 system 字段时由适配层转换。结果必须同时固定实际使用的工具定义及模型配置（02 说明相对原文的增补）。Token 计数对规范视图中的指令只计一次；供应商转换后的检查是另一道宿主边界。
-6. 成功结果封存后只读，不持有可被钩子或后台任务修改的引用。来源与诊断按运行 ID 关联；默认遥测为字段白名单，作用域标识本身也需最小化或假名化。`replayable` 只描述已固定编译依赖的重放能力，不保证模型输出、业务状态恢复或工具重试等价。
+6. 成功结果封存后只读，不持有可被钩子或后台任务修改的引用。资源消耗由独立 `ResourceLedger` 跟踪，发送一次性由可信 `SendGateHandle` 绑定；本地 dispatcher 原型不提供跨实例去重。来源与诊断按运行 ID 关联；默认遥测为字段白名单，作用域标识本身也需最小化或假名化。`replayable` 只描述已固定编译依赖的重放能力，不保证模型输出、业务状态恢复或工具重试等价。
 7. 安全失败不可忽略。错误码至少覆盖 `InvalidRequest`、`ConfigurationError`、`SnapshotUnavailable`、`SnapshotConflict`、`AuthorizationDenied`、`LifecycleViolation`、`RequiredItemViolation`、`BudgetExceeded`、`ProtocolViolation`、`HookFailed`、`StageFailed`、`DependencyFailed`、`Cancelled`、`DeadlineExceeded`；03 可另定义宿主写入和端口级错误，再显式映射到编译错误。
 8. 主题文档中的验收表、故障实验、性能和集成场景，除非明确列出执行证据，均为**待执行方案**。设计静态复查不等于实现验证；探索性模型调用的范围和结果见[实施状态](IMPLEMENTATION-STATUS.md)。
 
