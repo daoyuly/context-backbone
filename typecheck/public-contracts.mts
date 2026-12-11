@@ -4,6 +4,7 @@ import type { Context } from "../src/context/index.js";
 import type { ContextPlanProposal } from "../src/context/index.js";
 import { validateContextPlan } from "context-backbone/planner";
 import { createSendGate } from "context-backbone/dispatch";
+import { createResourceLedger } from "context-backbone/resources";
 import { createMemorySemanticCandidateReader } from "context-backbone/semantic";
 import type { EventAppendInput, EventReader, EventStore } from "../src/memory/index.js";
 import type { SnapshotLoadOptions } from "../src/snapshot/index.js";
@@ -32,6 +33,7 @@ const proposal: ContextPlanProposal = { decisions: [{ kind: "select", target: "c
 const validated = validateContextPlan;
 const semanticReaderFactory = createMemorySemanticCandidateReader;
 const sendGate = createSendGate;
+const resourceLedger = createResourceLedger({ owner: "run" });
 const contextAdd = context.add({ role: "user", content: "hello" }, { expectedRevision: "rev-1" });
 const append = eventStore.append(appendInput);
 const read = eventReader.read({ scope: request.scope, until: request.snapshot.eventRevision });
@@ -41,4 +43,4 @@ const errorCodes: readonly string[] = COMPILE_ERROR_CODES;
 context.build({ goal: "x", tools: [{ name: "shell" }] });
 // @ts-expect-error Writes require an expected revision string when supplied.
 context.add({ role: "user", content: "x" }, { expectedRevision: 1 });
-void [compileCall, contextBuild, contextAdd, append, read, snapshotLoad, errorCodes, memoryContext, exportedRequest, exportedState, exportedSnapshotOptions, observationProjection, proposal, validated, semanticReaderFactory, sendGate];
+void [compileCall, contextBuild, contextAdd, append, read, snapshotLoad, errorCodes, memoryContext, exportedRequest, exportedState, exportedSnapshotOptions, observationProjection, proposal, validated, semanticReaderFactory, sendGate, resourceLedger];

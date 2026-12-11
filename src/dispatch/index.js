@@ -4,6 +4,42 @@ import { isSealedCompileResult } from "../internal/sealed-result.js";
 
 const receiptOwners = new WeakMap();
 
+/** Shared in-process attempt registry. Production callers should back this with a durable service. */
+export function createSendGateService() {
+  const attempts = new Map();
+  const keyFor = (binding) => `${binding.runId}:${binding.outputDigest}:${binding.payloadDigest}`;
+  const get = (binding) => attempts.get(keyFor(binding));
+  const transition = (attempt, state) => {
+    const current = attempt && attempts.get(attempt.key);
+    if (!current || current.attemptRef !== attempt.attemptRef) throw new DispatchGateError("UnknownDispatchAttempt");
+    const allowed = current.state === "authorized" ? ["transmitting", "failed"] : current.state === "transmitting" ? ["completed", "failed", "unknown"] : [];
+    if (!allowed.includes(state)) throw new DispatchGateError("InvalidAttemptTransition");
+    const next = Object.freeze({ ...current, state });
+    attempts.set(current.key, next);
+    return next;
+  };
+  return Object.freeze({
+    claim(binding) {
+      const key = keyFor(binding);
+      const existing = attempts.get(key);
+      if (existing && existing.state !== "failed") throw new DispatchGateError("DispatchAlreadyClaimed");
+      const attempt = Object.freeze({ attemptRef: randomUUID(), key, binding, state: "authorized" });
+      attempts.set(key, attempt);
+      return attempt;
+    },
+    transition,
+    get,
+    reconcile(binding, state) {
+      const current = get(binding);
+      if (!current || current.state !== "unknown") throw new DispatchGateError("DispatchReconciliationRequired");
+      if (!["completed", "failed"].includes(state)) throw new DispatchGateError("InvalidReconciliationOutcome");
+      const next = Object.freeze({ ...current, state });
+      attempts.set(current.key, next);
+      return next;
+    },
+  });
+}
+
 function freeze(value) {
   if (value && typeof value === "object" && !Object.isFrozen(value)) {
     for (const child of Object.values(value)) freeze(child);
@@ -186,6 +222,7 @@ export function createBoundDispatcher(outcome, {
   body,
   verify,
   transport,
+  gateService,
   clock = () => Date.now(),
   verificationTimeoutMs = 30000,
   transmissionTimeoutMs = 60000,
@@ -199,6 +236,7 @@ export function createBoundDispatcher(outcome, {
   }
   const request = validateBoundRequest({ endpoint, method, adapterRevision, body });
   const binding = boundRequestBinding(outcome.result, request);
+  if (gateService !== undefined && (!gateService || typeof gateService.claim !== "function" || typeof gateService.transition !== "function")) throw new TypeError("gateService must be a send gate service");
   let state = "pending";
 
   return Object.freeze({
@@ -261,14 +299,18 @@ export function createBoundDispatcher(outcome, {
       // has an unknown delivery outcome; this API never retries automatically.
       try { checkSignal(signal, deadline, clock); }
       catch (error) { state = "terminal"; throw error; }
-      state = "transmitting";
-      const attemptRef = randomUUID();
-      const transportController = new AbortController();
       const remaining = Math.min(transmissionTimeoutMs, deadline - clock());
       if (remaining <= 0) {
         state = "terminal";
         throw new DispatchGateError("DeadlineExceeded");
       }
+      let sharedAttempt;
+      try { sharedAttempt = gateService?.claim(binding); }
+      catch (error) { state = "terminal"; throw error; }
+      const attemptRef = sharedAttempt?.attemptRef ?? randomUUID();
+      if (sharedAttempt) gateService.transition(sharedAttempt, "transmitting");
+      state = "transmitting";
+      const transportController = new AbortController();
       let timer;
       let onAbort;
       let transportStarted = false;
@@ -315,15 +357,18 @@ export function createBoundDispatcher(outcome, {
         signal?.removeEventListener("abort", onAbort);
         transportCompleted = true;
         state = "terminal";
+        if (sharedAttempt) gateService.transition(sharedAttempt, "completed");
         return Object.freeze({ status: "completed", attemptRef, binding, response });
       } catch (error) {
         clearTimeout(timer);
         signal?.removeEventListener("abort", onAbort);
         if (!transportStarted) {
           state = "terminal";
+          if (sharedAttempt) gateService.transition(sharedAttempt, "failed");
           throw error instanceof DispatchGateError ? error : new DispatchGateError("Cancelled");
         }
         state = "terminal";
+        if (sharedAttempt) gateService.transition(sharedAttempt, "unknown");
         return Object.freeze({ status: "unknown", attemptRef, binding, errorCode: error instanceof DispatchGateError ? error.code : "TransmissionFailed" });
       } finally {
         if (!transportCompleted && !transportController.signal.aborted) transportController.abort();

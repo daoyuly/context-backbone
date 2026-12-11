@@ -19,11 +19,13 @@ export interface ContextConfig extends Pick<EngineConfig, "safetyMarginTokens" |
   readonly programRevision?: string;
   readonly plannerProfileRevision?: string;
   readonly promptTemplateRevision?: string;
+  /** Fields disclosed to the Planner. Defaults to id/kind/role. Add content explicitly. */
+  readonly plannerCandidateFields?: readonly ("id" | "kind" | "role" | "content")[];
   readonly plannerLimits?: ContextPlanLimits;
   /** Trusted host policy that declares per-build must-keep material IDs. */
   readonly resolveRequiredItemIds?: (context: { readonly scope: ContextScope; readonly snapshot: SnapshotRef; readonly access: AccessContext; readonly candidateIds: readonly string[]; readonly signal?: AbortSignal }) => readonly string[] | Promise<readonly string[]>;
 }
-export interface ContextPlannerCandidate { readonly id: string; readonly kind: string; readonly role?: string; readonly content: string }
+export interface ContextPlannerCandidate { readonly id: string; readonly kind?: string; readonly role?: string; readonly content?: string }
 export interface ContextPlanBinding { readonly planSchemaVersion: "context-plan/v1"; readonly buildInputDigest: string; readonly programRevision: string; readonly capabilityCatalogDigest: string; readonly policyRevision: string; readonly plannerProfileRevision: string; readonly promptTemplateRevision: string }
 export type ContextPlanProposal = { readonly decisions: readonly ({ readonly kind: "select"; readonly target: "candidate"; readonly ids: readonly string[] } | { readonly kind: "rank"; readonly candidateIds: readonly string[]; readonly order: readonly string[] })[] };
 export interface ContextPlanLimits { readonly maxCandidates?: number; readonly maxCatalogBytes?: number; readonly maxActions?: number; readonly maxIdsPerAction?: number; readonly maxSerializedBytes?: number }
@@ -36,6 +38,7 @@ export type ContextBuildOutcome = { readonly ok: true; readonly result: CompileR
 export interface Context {
   readonly revision: string;
   add(message: { readonly role: "user" | "assistant"; readonly content: string }, options?: { readonly expectedRevision?: string }): Promise<{ readonly id: string; readonly revision: string }>;
+  /** May reject with ContextError for preflight, policy, planner, or snapshot failures. */
   build(input: { readonly goal: string | GoalEnvelope; readonly query?: string; readonly signal?: AbortSignal; readonly deadlineAt?: string; readonly tools?: readonly [] }): Promise<ContextBuildOutcome>;
 }
 export declare function createContext(config: ContextConfig): Context;

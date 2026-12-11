@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createContextPlanBinding, validateContextPlan } from "../src/planner/index.js";
-import { createContext } from "../src/context/index.js";
+import { ContextError, createContext } from "../src/context/index.js";
 import { isSealedCompileResult } from "../src/internal/sealed-result.js";
 
 const binding = createContextPlanBinding({ buildInput: { goal: "g" }, programRevision: "p1", capabilityCatalog: [{ id: "a" }, { id: "b" }], policyRevision: "policy-1", plannerProfileRevision: "profile-1", promptTemplateRevision: "prompt-1" });
@@ -101,21 +101,41 @@ test("Context rejects invalid plans, falls back only on capability failure, and 
   await invalid.add({ role: "user", content: "kept" });
   await assert.rejects(invalid.build({ goal: "answer" }), { code: "UnknownCandidateId" });
 
-  const fallback = makeContext({ planner: async () => { throw new Error("provider down"); } });
+  const fallback = makeContext({ planner: async () => { throw new ContextError("ProviderUnavailable"); } });
   await fallback.add({ role: "user", content: "kept" });
   const outcome = await fallback.build({ goal: "answer" });
   assert.equal(outcome.ok, true);
   assert.equal(outcome.result.messages[0].content[0].text, "kept");
   assert.equal(outcome.result.planner.status, "fallback");
-  assert.equal(outcome.result.planner.reasonCode, "PlannerUnavailable");
+  assert.equal(outcome.result.planner.reasonCode, "ProviderUnavailable");
 
   const cancelled = makeContext({ planner: async () => ({ decisions: [{ kind: "select", target: "candidate", ids: [] }] }) });
   const controller = new AbortController();
   controller.abort();
   await assert.rejects(cancelled.build({ goal: "answer", signal: controller.signal }), { code: "Cancelled" });
 
-  const required = makeContext({ plannerMode: "required", planner: async () => { throw new Error("provider down"); } });
-  await assert.rejects(required.build({ goal: "answer" }), { code: "PlannerUnavailable" });
+  const required = makeContext({ plannerMode: "required", planner: async () => { throw new ContextError("ProviderUnavailable"); } });
+  await assert.rejects(required.build({ goal: "answer" }), { code: "ProviderUnavailable" });
+
+  const rejected = makeContext({ planner: async () => { const error = new Error("invalid plan"); error.code = "PlanRejected"; throw error; } });
+  await rejected.add({ role: "user", content: "kept" });
+  await assert.rejects(rejected.build({ goal: "answer" }), { code: "PlanRejected" });
+
+  const unknownFailure = makeContext({ planner: async () => { throw new Error("programming error"); } });
+  await unknownFailure.add({ role: "user", content: "kept" });
+  await assert.rejects(unknownFailure.build({ goal: "answer" }), { code: "PlannerFailed" });
+});
+
+test("planner receives only configured disclosure fields", async () => {
+  let received;
+  const context = makeContext({ planner: async ({ candidates }) => {
+    received = candidates;
+    return { decisions: [{ kind: "select", target: "candidate", ids: candidates.map(({ id }) => id) }] };
+  } });
+  await context.add({ role: "user", content: "sensitive body" });
+  await context.build({ goal: "task" });
+  assert.deepEqual(Object.keys(received[0]).sort(), ["id", "kind", "role"]);
+  assert.equal(JSON.stringify(received).includes("sensitive body"), false);
 });
 
 test("does not expose candidates to Planner before current access and item authorization", async () => {

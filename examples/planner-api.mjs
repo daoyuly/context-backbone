@@ -19,6 +19,7 @@ const context = createContext({
   promptTemplateRevision: "example-prompt-v1",
   // A deterministic local stand-in. A real host adapter owns provider choice and outbound data policy.
   planner: async ({ candidates, goal }) => ({ decisions: [{ kind: "select", target: "candidate", ids: candidates.filter(({ content }) => content.toLowerCase().includes(goal.toLowerCase())).map(({ id }) => id) }] }),
+  plannerCandidateFields: ["id", "kind", "role", "content"],
 });
 
 await context.add({ role: "user", content: "The project stores context materials." });

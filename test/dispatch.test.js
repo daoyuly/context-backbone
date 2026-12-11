@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { createAllowListAuthorizer, createEngine } from "../src/core/index.js";
 import { isSealedCompileResult } from "../src/internal/sealed-result.js";
-import { createSendGate } from "../src/dispatch/index.js";
+import { createBoundDispatcher, createSendGate, createSendGateService } from "../src/dispatch/index.js";
 
 const scope = { tenantId: "tenant", sessionId: "session", branchId: "main" };
 const snapshot = { eventRevision: "e1", stateRevision: "s1", policyRevision: "p1" };
@@ -12,14 +12,32 @@ const model = { provider: "test", api: "chat", id: "m", modelRevision: "1", endp
 const countRequest = async () => ({ tokens: 1, accuracy: "exact", counterRevision: "test", allocation: "measured", allocationValues: { instructionTokens: 0, messageTokens: 1, toolTokens: 0, overheadTokens: 0 } });
 const item = { id: "system", kind: "instruction", role: "system", authority: "system", trust: "trusted", lifecycle: { scope: "session" }, source: { type: "fixture", ref: "system" }, content: "Use context." };
 
-async function compile() {
+async function compile(options = {}) {
   const engine = createEngine({ scope, snapshot, requiredItemIds: [], safetyMarginTokens: 32,
     countRequest, verifyCountCapability: async () => true, verifyModelTarget: async () => true,
     verifyAccess: async () => true, verifySnapshotBinding: async () => true,
-    authorizeItem: createAllowListAuthorizer([item]), items: [item],
+    authorizeItem: createAllowListAuthorizer([item]), items: [item], ...options,
   });
-  return engine.compile({ scope, snapshot, goal: "answer", model, systemInstructions: [], tools: [] }, { access, snapshotBinding });
+  const goal = options.goal ?? "answer";
+  return engine.compile({ scope, snapshot, goal, model, systemInstructions: [], tools: [] }, { access, snapshotBinding });
 }
+
+test("shared send gate service claims one attempt across dispatcher instances", async () => {
+  const goal = { text: "answer", source: { type: "turn", ref: "turn-1", revision: "r1" }, scope };
+  const outcome = await compile({ goalMode: "strict", verifyGoal: async () => ({ verified: true, bindingRef: "binding-1", resolverRevision: "resolver-1" }), goal });
+  const service = createSendGateService();
+  const input = (transport) => ({ endpoint: "https://provider.example.test/v1", adapterRevision: "adapter-1", body: "{}", verify: async () => true, transport, gateService: service });
+  let release;
+  const first = createBoundDispatcher(outcome, input(() => new Promise((resolve) => { release = resolve; })));
+  const second = createBoundDispatcher(outcome, input(async () => ({ ok: true })));
+  const pending = first.dispatch();
+  await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(second.dispatch(), { code: "DispatchAlreadyClaimed" });
+  release({ ok: true });
+  const result = await pending;
+  assert.equal(result.status, "completed");
+  assert.equal(service.get(first.binding).state, "completed");
+});
 
 test("creates a one-shot receipt only from a sealed SDK result", async () => {
   const outcome = await compile();

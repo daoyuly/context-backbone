@@ -1,5 +1,12 @@
 import type { CompileOutcome, CompileResult, GoalBinding, JsonObject } from "../core/index.js";
 export declare class DispatchGateError extends Error { readonly code: string; constructor(code: string); }
+export interface SendGateAttempt { readonly attemptRef: string; readonly key: string; readonly binding: BoundDispatchBinding; readonly state: "authorized" | "transmitting" | "completed" | "failed" | "unknown" }
+export interface SendGateService {
+  claim(binding: BoundDispatchBinding): SendGateAttempt;
+  transition(attempt: SendGateAttempt, state: "transmitting" | "completed" | "failed" | "unknown"): SendGateAttempt;
+  get(binding: BoundDispatchBinding): SendGateAttempt | undefined;
+  reconcile(binding: BoundDispatchBinding, state: "completed" | "failed"): SendGateAttempt;
+}
 export interface DispatchBinding {
   readonly runId: string;
   readonly outputDigest: string;
@@ -33,6 +40,8 @@ export interface BoundDispatchInput {
   readonly verify: (binding: BoundDispatchBinding, context: { readonly result: CompileResult; readonly body: string; readonly signal: AbortSignal; readonly deadlineAt?: string }) => boolean | Promise<boolean>;
   /** Trusted transport. It must send the supplied body unchanged and must not retry automatically. */
   readonly transport: (request: { readonly endpoint: string; readonly method: string; readonly body: string; readonly payloadDigest: string; readonly adapterRevision: string; readonly signal: AbortSignal; readonly deadlineAt?: string }) => unknown | Promise<unknown>;
+  /** Optional process-shared single-attempt registry. Use a durable host service for production. */
+  readonly gateService?: SendGateService;
   readonly clock?: () => number;
   readonly verificationTimeoutMs?: number;
   readonly transmissionTimeoutMs?: number;
@@ -56,3 +65,4 @@ export declare function createSendGate(outcome: Extract<CompileOutcome, { readon
  * This does not prove that the adapter mapped the compile result correctly or constrain other network paths.
  */
 export declare function createBoundDispatcher(outcome: Extract<CompileOutcome, { readonly ok: true }>, options: BoundDispatchInput): BoundDispatcher;
+export declare function createSendGateService(): SendGateService;

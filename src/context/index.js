@@ -76,6 +76,12 @@ function withLimit(action, signal, deadlineAt, timeoutMs, timeoutCode = "Snapsho
   });
 }
 
+const PLANNER_UNAVAILABLE_CODES = new Set(["PlannerUnavailable", "PlannerTimeout", "ProviderUnavailable", "RateLimited", "OutputUnparseable"]);
+
+function plannerFailureIsUnavailable(error) {
+  return typeof error?.code === "string" && PLANNER_UNAVAILABLE_CODES.has(error.code);
+}
+
 function validScope(scope) {
   return scope && typeof scope === "object" && typeof scope.sessionId === "string" && scope.sessionId.length > 0 && typeof scope.branchId === "string" && scope.branchId.length > 0;
 }
@@ -131,6 +137,12 @@ export function createContext(config) {
   const programRevision = config.programRevision ?? "context-program/v1";
   const plannerProfileRevision = config.plannerProfileRevision ?? "host-planner/v1";
   const promptTemplateRevision = config.promptTemplateRevision ?? "host-prompt/v1";
+  const plannerCandidateFields = config.plannerCandidateFields ?? ["id", "kind", "role"];
+  const allowedPlannerCandidateFields = new Set(["id", "kind", "role", "content"]);
+  if (!Array.isArray(plannerCandidateFields) || plannerCandidateFields.length === 0
+    || plannerCandidateFields.some((field) => typeof field !== "string" || !allowedPlannerCandidateFields.has(field))
+    || new Set(plannerCandidateFields).size !== plannerCandidateFields.length
+    || !plannerCandidateFields.includes("id")) throw new TypeError("plannerCandidateFields must include unique supported fields and id");
   const plannerLimits = config.plannerLimits === undefined ? undefined : freeze(cloneJson(config.plannerLimits));
   const resolveRequiredItemIds = config.resolveRequiredItemIds;
   if (resolveRequiredItemIds !== undefined && typeof resolveRequiredItemIds !== "function") throw new TypeError("resolveRequiredItemIds must be a function");
@@ -244,7 +256,17 @@ export function createContext(config) {
         if (candidateCatalogByteLength(capturedItems, maxCatalogBytes) > maxCatalogBytes) throw new ContextError("PlanLimitExceeded");
         const planningRunId = randomUUID();
         const planningCandidates = capturedItems.map((item) => freeze(copy(item)));
-        const catalog = planningCandidates.map(({ id, kind, role, content }) => ({ id, kind, ...(role ? { role } : {}), content: typeof content === "string" ? content : content.text }));
+        const catalog = planningCandidates.map((item) => {
+          const content = typeof item.content === "string" ? item.content : item.content.text;
+          const candidate = {};
+          for (const field of plannerCandidateFields) {
+            if (field === "id") candidate.id = item.id;
+            if (field === "kind") candidate.kind = item.kind;
+            if (field === "role" && item.role) candidate.role = item.role;
+            if (field === "content") candidate.content = content;
+          }
+          return candidate;
+        });
         for (const item of planningCandidates) {
           let decision;
           try {
@@ -268,6 +290,7 @@ export function createContext(config) {
           proposal = await withLimit(() => planner(freeze({ goal: typeof goal === "string" ? goal : goal.text, ...(query === undefined ? {} : { query }), candidates: freeze(copy(catalog)), binding }), { signal, deadlineAt }), signal, deadlineAt, snapshotTimeoutMs, "PlannerTimeout");
         } catch (error) {
           if (error instanceof ContextError && ["Cancelled", "DeadlineExceeded"].includes(error.code)) throw error;
+          if (!plannerFailureIsUnavailable(error)) throw new ContextError(typeof error?.code === "string" ? error.code : "PlannerFailed");
           if (plannerMode === "required") throw new ContextError(error instanceof ContextError ? error.code : "PlannerUnavailable");
           plannerReport = Object.freeze({ status: "fallback", reasonCode: error instanceof ContextError ? error.code : "PlannerUnavailable", schemaVersion: binding.planSchemaVersion, binding });
         }
